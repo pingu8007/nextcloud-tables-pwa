@@ -41,8 +41,9 @@ The build uses relative paths (`base: './'`) and hash routing, so it works
 under a sub-path such as `https://<user>.github.io/<repo>/` with no 404
 fallback.
 
-- **GitHub Pages**: `.github/workflows/pages.yml` tests, builds and deploys
-  every push to `main`.
+- **GitHub Pages**: `.github/workflows/pages.yml` tests and builds every push
+  and pull request. On `main` it force-pushes the build as a single commit to
+  the `gh-pages` branch, which Pages serves (*Deploy from a branch*).
 - **Cloudflare Pages** (alternative): build command `npm run build`, output
   directory `dist`. `public/_headers` sets cache and security headers there;
   GitHub Pages ignores it.
