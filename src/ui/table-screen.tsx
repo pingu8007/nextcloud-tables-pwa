@@ -1,0 +1,315 @@
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
+import { getMeta, setMeta, tx, reqP } from '../lib/db'
+import { emit } from '../lib/bus'
+import { syncAccount } from '../lib/sync'
+import type { Account, Column, LocalQuery, NodeMeta, ViewRow } from '../lib/types'
+import type { WorkerResponse } from '../workers/protocol'
+import { CellView, cellClass, columnWidth } from './cell'
+import { Icon } from './icons'
+import { queryClient } from './query-client'
+import { QueryDialog } from './query-dialog'
+import { RowEditor } from './row-editor'
+import { useBus, type SyncState } from './store'
+import { setCurrentNode } from './scheduler'
+
+const ROW_H = 44
+const CHUNK = 100
+const MAX_CHUNKS = 8
+/** blank rows after the last one, so floating buttons (ours, other libraries', extensions') don't cover it */
+const TAIL_ROWS = 2
+/** frozen columns may take at most this share of the grid width; the rest stays scrollable */
+const MAX_FROZEN_SHARE = 0.65
+
+export const emptyQuery = (): LocalQuery => ({ filter: [], sort: [], search: '', useViewDefaults: true })
+
+type Result = Extract<WorkerResponse, { type: 'result' }>
+
+function relTime(t?: number) {
+  if (!t) return '尚未同步'
+  const s = Math.round((Date.now() - t) / 1000)
+  if (s < 60) return '剛剛同步'
+  if (s < 3600) return `${Math.floor(s / 60)} 分鐘前同步`
+  if (s < 86400) return `${Math.floor(s / 3600)} 小時前同步`
+  return `${new Date(t).toLocaleDateString()} 同步`
+}
+
+export function TableScreen({ acc, node, sync, online }: { acc: Account; node: NodeMeta; sync?: SyncState; online: boolean }) {
+  const [query, setQuery] = useState<LocalQuery | null>(null)
+  const [result, setResult] = useState<Result | null>(null)
+  const [gen, setGen] = useState(0)
+  const [dialog, setDialog] = useState<null | 'filter' | 'sort'>(null)
+  const [editing, setEditing] = useState<ViewRow | 'new' | null>(null)
+  const [searchText, setSearchText] = useState('')
+  const chunks = useRef(new Map<number, ViewRow[]>())
+  const loading = useRef(new Set<number>())
+  const [, force] = useState(0)
+  const gridRef = useRef<HTMLDivElement>(null)
+  const [scroll, setScroll] = useState({ top: 0, height: 600, width: 800 })
+  const [freeze, setFreeze] = useState(1)
+
+  const ctx = { userId: acc.userId, displayName: acc.displayName }
+
+  // open node: restore saved query, mark opened, pull if never synced
+  useEffect(() => {
+    let alive = true
+    setCurrentNode(node.key)
+    setResult(null)
+    chunks.current.clear()
+    gridRef.current?.scrollTo(0, 0)
+    ;(async () => {
+      const saved = (await getMeta<LocalQuery>(`q:${node.key}`)) ?? emptyQuery()
+      if (!alive) return
+      setQuery(saved)
+      setSearchText(saved.search)
+      setFreeze((await getMeta<number>(`freeze:${node.key}`)) ?? 1)
+      const r = await queryClient.send({ type: 'open', key: node.key, query: saved, ctx })
+      if (!alive) return
+      if (r.type === 'result') apply(r)
+      await tx('nodes', 'readwrite', async (t) => {
+        const cur = await reqP(t.objectStore('nodes').get(node.key) as IDBRequest<NodeMeta | undefined>)
+        if (cur) { cur.lastOpenedAt = Date.now(); t.objectStore('nodes').put(cur) }
+      })
+      if (navigator.onLine && (!node.lastSyncedAt || Date.now() - node.lastSyncedAt > 60_000)) {
+        syncAccount(acc.id, { pull: [node.key] }).catch(() => {})
+      }
+    })()
+    return () => { alive = false; setCurrentNode(null); queryClient.post({ type: 'close' }) }
+  }, [node.key])
+
+  const apply = (r: Result) => {
+    chunks.current.clear()
+    loading.current.clear()
+    setResult(r)
+    setGen((g) => g + 1)
+  }
+
+  // reload when data for this table changes (debounced)
+  const reloadTimer = useRef<ReturnType<typeof setTimeout>>()
+  useBus((e) => {
+    if ((e.type === 'rows' && e.acc === node.acc && e.tableId === node.tableId) || (e.type === 'outbox' && e.acc === node.acc) ||
+      (e.type === 'nodes' && e.acc === node.acc)) {
+      clearTimeout(reloadTimer.current)
+      reloadTimer.current = setTimeout(async () => {
+        const r = await queryClient.send({ type: 'reload' })
+        if (r.type === 'result' && r.key === node.key) apply(r)
+      }, 250)
+    }
+  }, [node.key])
+
+  const updateQuery = async (q: LocalQuery) => {
+    setQuery(q)
+    setMeta(`q:${node.key}`, q)
+    const r = await queryClient.send({ type: 'query', query: q })
+    if (r.type === 'result' && r.key === node.key) {
+      apply(r)
+      gridRef.current?.scrollTo({ top: 0 })
+    }
+  }
+
+  // debounce search typing
+  useEffect(() => {
+    if (!query || searchText === query.search) return
+    const t = setTimeout(() => updateQuery({ ...query, search: searchText }), 200)
+    return () => clearTimeout(t)
+  }, [searchText])
+
+  // viewport tracking
+  useLayoutEffect(() => {
+    const el = gridRef.current
+    if (!el) return
+    let raf = 0
+    const onScroll = () => {
+      if (raf) return
+      raf = requestAnimationFrame(() => { raf = 0; setScroll({ top: el.scrollTop, height: el.clientHeight, width: el.clientWidth }) })
+    }
+    const ro = new ResizeObserver(onScroll)
+    ro.observe(el)
+    el.addEventListener('scroll', onScroll, { passive: true })
+    onScroll()
+    return () => { ro.disconnect(); el.removeEventListener('scroll', onScroll); cancelAnimationFrame(raf) }
+  }, [result !== null])
+
+  const count = result?.count ?? 0
+  const first = Math.max(0, Math.floor(scroll.top / ROW_H) - 8)
+  const last = Math.min(count, Math.ceil((scroll.top + scroll.height) / ROW_H) + 8)
+
+  // fetch missing chunks for the visible range
+  useEffect(() => {
+    if (!result) return
+    const myGen = gen
+    for (let c = Math.floor(first / CHUNK); c <= Math.floor(Math.max(first, last - 1) / CHUNK); c++) {
+      if (chunks.current.has(c) || loading.current.has(c)) continue
+      loading.current.add(c)
+      queryClient.send({ type: 'range', key: node.key, start: c * CHUNK, end: (c + 1) * CHUNK }).then((r) => {
+        loading.current.delete(c)
+        if (r.type !== 'range' || myGen !== genRef.current) return
+        chunks.current.set(c, r.rows)
+        // bound memory: drop chunks far from the viewport
+        if (chunks.current.size > MAX_CHUNKS) {
+          const center = Math.floor(first / CHUNK)
+          const far = [...chunks.current.keys()].sort((a, b) => Math.abs(b - center) - Math.abs(a - center))[0]
+          chunks.current.delete(far)
+        }
+        force((x) => x + 1)
+      })
+    }
+  }, [first, last, gen])
+  const genRef = useRef(gen)
+  genRef.current = gen
+
+  const columns = result?.columns ?? []
+  const widths = useMemo(() => columns.map(columnWidth), [columns])
+  const totalW = widths.reduce((a, b) => a + b, 0)
+  // sticky offsets of the frozen columns; the requested count is reduced on narrow screens
+  const { frozen, lefts } = useMemo(() => {
+    const lefts: number[] = []
+    let x = 0, n = 0
+    for (let i = 0; i < Math.min(freeze, widths.length); i++) {
+      if (i > 0 && x + widths[i] > scroll.width * MAX_FROZEN_SHARE) break
+      lefts.push(x)
+      x += widths[i]
+      n++
+    }
+    return { frozen: n, lefts }
+  }, [freeze, widths, scroll.width])
+  const changeFreeze = (d: number) => {
+    const n = Math.max(0, Math.min(columns.length, freeze + d))
+    setFreeze(n)
+    setMeta(`freeze:${node.key}`, n)
+  }
+  const cellStyle = (ci: number) => ci < frozen
+    ? { width: `${widths[ci]}px`, left: `${lefts[ci]}px` }
+    : { width: `${widths[ci]}px` }
+  const frozenClass = (ci: number) =>
+    (ci === 0 ? ' first' : '') + (ci < frozen ? ' frozen' : '') + (ci === frozen - 1 ? ' frozen-last' : '')
+
+  const perm = node.permissions
+  const canCreate = !perm || perm.create
+  const canUpdate = !perm || perm.update
+  const canDelete = !perm || perm.delete
+
+  const activeSort = query && (query.sort.length ? query.sort : (query.useViewDefaults ? node.sort ?? [] : []))
+  const toggleSort = (c: Column) => {
+    if (!query) return
+    const cur = activeSort?.[0]
+    let sort: LocalQuery['sort']
+    if (cur?.columnId !== c.id) sort = [{ columnId: c.id, mode: 'ASC' }]
+    else if (cur.mode === 'ASC') sort = [{ columnId: c.id, mode: 'DESC' }]
+    else sort = []
+    updateQuery({ ...query, sort, useViewDefaults: sort.length ? query.useViewDefaults : false })
+  }
+
+  const togglePin = async () => {
+    const offline = !node.offline
+    await tx('nodes', 'readwrite', async (t) => {
+      const cur = await reqP(t.objectStore('nodes').get(node.key) as IDBRequest<NodeMeta | undefined>)
+      if (cur) { cur.offline = offline; t.objectStore('nodes').put(cur) }
+    })
+    // unpinning keeps the cached rows; "clear unpinned cache" in settings frees them
+    if (offline) syncAccount(acc.id, { pull: [node.key] }).catch(() => {})
+    emit({ type: 'nodes', acc: node.acc })
+  }
+
+  const filterCount = query?.filter.reduce((n, g) => n + g.length, 0) ?? 0
+  const rowAt = (i: number) => chunks.current.get(Math.floor(i / CHUNK))?.[i % CHUNK]
+
+  const rows = []
+  for (let i = first; i < last; i++) {
+    const r = rowAt(i)
+    rows.push(
+      <div key={r ? r.id : `p${i}`} class={`grid-row${r?.pending ? ` pending ${r.pending}` : ''}`}
+        style={{ top: `${ROW_H + i * ROW_H}px`, width: `${totalW}px` }}
+        onClick={() => r && setEditing(r)} role="row" aria-rowindex={i + 2}>
+        {columns.map((c, ci) => (
+          <div key={c.id} class={`cell ${cellClass(c)}${frozenClass(ci)}`} style={cellStyle(ci)} role="gridcell">
+            {r ? <CellView c={c} v={r.cells[c.id]} /> : ci === 0 ? <span class="placeholder">…</span> : null}
+          </div>
+        ))}
+      </div>,
+    )
+  }
+
+  const pendingHere = result?.pending ?? 0
+  const conflictsHere = result?.conflicts ?? 0
+  const noData = result && result.columns.length === 0
+
+  return (
+    <>
+      <div class="toolbar">
+        <div class="search">
+          <Icon name="search" size={18} />
+          <input type="search" placeholder="搜尋…" value={searchText} onInput={(e) => setSearchText(e.currentTarget.value)} aria-label="搜尋" />
+        </div>
+        <button class="btn" onClick={() => setDialog('filter')} aria-label="篩選">
+          <Icon name="filter" size={18} /><span class="hide-sm">篩選</span>{filterCount > 0 && <span class="count">{filterCount}</span>}
+        </button>
+        <button class="btn" onClick={() => setDialog('sort')} aria-label="排序">
+          <Icon name="sort" size={18} /><span class="hide-sm">排序</span>{(query?.sort.length ?? 0) > 0 && <span class="count">{query!.sort.length}</span>}
+        </button>
+        {canCreate && result && result.columns.length > 0 && (
+          <button class="btn primary" onClick={() => setEditing('new')}><Icon name="plus" size={18} />新增</button>
+        )}
+        <button class={`btn icon-only${node.offline ? ' primary' : ''}`} onClick={togglePin}
+          title={node.offline ? '已設為離線可用（背景同步）' : '設為離線可用（背景同步）'} aria-pressed={node.offline}>
+          <Icon name="pin" size={18} />
+        </button>
+        <button class={`btn icon-only${sync?.running ? ' spin' : ''}`} disabled={!online || sync?.running}
+          onClick={() => syncAccount(acc.id, { pull: [node.key], nav: true }).catch(() => {})} title="立即同步" aria-label="立即同步">
+          <Icon name="refresh" size={18} />
+        </button>
+      </div>
+      <div class="statusline" role="status">
+        <span>{result ? `${count} / ${result.total} 列` : '載入中…'}</span>
+        <span>{relTime(node.lastSyncedAt)}</span>
+        {columns.length > 1 && (
+          <span class="freeze" title="凍結（固定在左側）的欄數">
+            <button class="step" onClick={() => changeFreeze(-1)} disabled={freeze <= 0} aria-label="減少凍結欄">−</button>
+            凍結 {frozen} 欄{frozen < Math.min(freeze, columns.length) ? `（已依寬度自 ${freeze} 欄縮減）` : ''}
+            <button class="step" onClick={() => changeFreeze(1)} disabled={freeze >= columns.length || frozen < freeze} aria-label="增加凍結欄">+</button>
+          </span>
+        )}
+        {!online && <span class="warn">離線中</span>}
+        {pendingHere > 0 && <span class="warn">{pendingHere} 筆變更待上傳</span>}
+        {conflictsHere > 0 && <span class="err">{conflictsHere} 筆衝突或失敗</span>}
+        {node.syncError && <span class="err">{node.syncError}</span>}
+        {sync?.running && sync.progress && <span>同步中：{sync.progress}</span>}
+        {sync?.error && !sync.running && <span class="err">{sync.error}</span>}
+      </div>
+      {noData ? (
+        <div class="empty">
+          <Icon name="cloud-off" size={64} />
+          <h2>{online ? '正在下載資料…' : '此表格尚未下載'}</h2>
+          <p>{online ? '首次開啟需要從伺服器取得資料。' : '連線後開啟即可下載，並可用「圖釘」設為離線可用。'}</p>
+        </div>
+      ) : (
+        <div class="grid" ref={gridRef} role="grid" aria-rowcount={count + 1}>
+          <div class="grid-inner" style={{ height: `${ROW_H + (count + TAIL_ROWS) * ROW_H}px`, width: `${totalW}px` }}>
+            <div class="grid-row head" style={{ width: `${totalW}px` }} role="row">
+              {columns.map((c, ci) => {
+                const s = activeSort?.find((x) => x.columnId === c.id)
+                return (
+                  <div key={c.id} class={`cell ${cellClass(c)}${frozenClass(ci)}${s ? ' sorted' : ''}`}
+                    style={cellStyle(ci)} onClick={() => toggleSort(c)} role="columnheader"
+                    aria-sort={s ? (s.mode === 'ASC' ? 'ascending' : 'descending') : 'none'} title={c.description || c.title}>
+                    <span>{c.title}</span>
+                    {s && <Icon name={s.mode === 'ASC' ? 'up' : 'down'} size={16} />}
+                  </div>
+                )
+              })}
+            </div>
+            {rows}
+          </div>
+        </div>
+      )}
+      {dialog && query && result && (
+        <QueryDialog mode={dialog} node={node} columns={result.allColumns.length ? result.allColumns : result.columns}
+          visibleColumns={result.columns} query={query} onApply={(q) => { updateQuery(q); setDialog(null) }} onClose={() => setDialog(null)} />
+      )}
+      {editing && result && (
+        <RowEditor acc={acc} node={node} columns={result.columns} row={editing === 'new' ? null : editing}
+          canUpdate={canUpdate} canDelete={canDelete} onClose={() => setEditing(null)} />
+      )}
+    </>
+  )
+}
+

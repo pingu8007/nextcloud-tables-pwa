@@ -1,0 +1,31 @@
+{
+  "name": "nextcloud-tables-pwa",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Offline-first PWA client for Nextcloud Tables",
+  "homepage": "https://pingu8007.github.io/nextcloud-tables-pwa/",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/pingu8007/nextcloud-tables-pwa.git"
+  },
+  "license": "AGPL-3.0-or-later",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "npm run typecheck && vite build",
+    "preview": "vite preview",
+    "build:demo": "vite build --mode demo --outDir dist-demo",
+    "test": "vitest run",
+    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.worker.json"
+  },
+  "dependencies": {
+    "preact": "10.29.8"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2",
+    "fake-indexeddb": "6.2.9",
+    "typescript": "5.9.3",
+    "vite": "7.3.8",
+    "vitest": "3.2.7"
+  }
+}

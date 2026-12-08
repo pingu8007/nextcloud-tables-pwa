@@ -1,0 +1,290 @@
+// Nextcloud Tables API client.
+//
+// Cross-origin notes (verified against nextcloud/server and nextcloud/tables sources):
+// - Tables API v1 (/index.php/apps/tables/api/1/...) is annotated #[CORS] and answers
+//   preflight requests. CORSMiddleware only accepts HTTP Basic auth there (unless the
+//   OCS-APIRequest header is sent, which the v1 preflight does not allow). Both app
+//   passwords and OAuth access tokens are app tokens, so Basic `user:token` works for both.
+// - OCS endpoints (Tables API v2) and the OAuth token endpoint have no CORS headers on a
+//   stock server. They are only used when a reverse proxy adds them (see README).
+import type { Account, Column, NodeMeta, Permissions, StoredRow } from './types'
+import { nodeKey, rowKey } from './db'
+
+export class HttpError extends Error {
+  constructor(public status: number, message: string, public body?: unknown) {
+    super(message)
+    this.name = 'HttpError'
+  }
+}
+
+/** Thrown when the request never reached the server (offline, DNS, CORS, TLS). */
+export class NetworkError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'NetworkError'
+  }
+}
+
+export const isAuthError = (e: unknown) => e instanceof HttpError && e.status === 401
+
+export function normalizeServer(input: string): string {
+  let s = input.trim()
+  if (!/^https?:\/\//i.test(s)) s = 'https://' + s
+  const u = new URL(s)
+  // strip a pasted /index.php/... or /apps/... suffix
+  let path = u.pathname.replace(/\/(index\.php|apps|login|ocs)(\/.*)?$/, '')
+  path = path.replace(/\/+$/, '')
+  return `${u.protocol}//${u.host}${path}`
+}
+
+const basic = (user: string, secret: string) => {
+  const bytes = new TextEncoder().encode(`${user}:${secret}`)
+  let bin = ''
+  for (const b of bytes) bin += String.fromCharCode(b)
+  return 'Basic ' + btoa(bin)
+}
+
+export interface RequestOpts {
+  method?: string
+  body?: unknown
+  signal?: AbortSignal
+  timeoutMs?: number
+}
+
+/** Low-level request with credentials supplied by the caller (no refresh logic). */
+export async function rawRequest(
+  server: string,
+  user: string,
+  secret: string,
+  path: string,
+  opts: RequestOpts = {},
+  extraHeaders: Record<string, string> = {},
+): Promise<unknown> {
+  const headers: Record<string, string> = {
+    Authorization: basic(user, secret),
+    Accept: 'application/json',
+    ...extraHeaders,
+  }
+  let body: string | undefined
+  if (opts.body !== undefined) {
+    headers['Content-Type'] = 'application/json'
+    body = JSON.stringify(opts.body)
+  }
+  const ctrl = new AbortController()
+  const timer = setTimeout(() => ctrl.abort(), opts.timeoutMs ?? 30000)
+  opts.signal?.addEventListener('abort', () => ctrl.abort(), { once: true })
+  let res: Response
+  try {
+    res = await fetch(server + path, {
+      method: opts.method ?? 'GET',
+      headers,
+      body,
+      credentials: 'omit', // never send Nextcloud session cookies cross-origin
+      cache: 'no-store',
+      redirect: 'error',
+      signal: ctrl.signal,
+    })
+  } catch (e) {
+    throw new NetworkError((e as Error).message || 'network error')
+  } finally {
+    clearTimeout(timer)
+  }
+  const text = await res.text()
+  let data: unknown = text
+  try { data = text ? JSON.parse(text) : null } catch { /* keep text */ }
+  if (!res.ok) {
+    const msg = (data && typeof data === 'object' && 'message' in data)
+      ? String((data as { message: unknown }).message)
+      : `HTTP ${res.status}`
+    throw new HttpError(res.status, msg, data)
+  }
+  return data
+}
+
+/** Supplies a valid secret for an account; implemented in auth.ts (handles refresh). */
+export type SecretProvider = (acc: Account, forceRefresh?: boolean) => Promise<string>
+
+export class TablesClient {
+  constructor(private acc: Account, private secret: SecretProvider) {}
+
+  private async req<T>(path: string, opts: RequestOpts = {}, headers?: Record<string, string>): Promise<T> {
+    const s = await this.secret(this.acc)
+    try {
+      return await rawRequest(this.acc.server, this.acc.userId, s, path, opts, headers) as T
+    } catch (e) {
+      if (isAuthError(e) && this.acc.authType === 'oauth') {
+        // access token may have been revoked/expired early; refresh once
+        const s2 = await this.secret(this.acc, true)
+        return await rawRequest(this.acc.server, this.acc.userId, s2, path, opts, headers) as T
+      }
+      throw e
+    }
+  }
+
+  private v1 = '/index.php/apps/tables/api/1'
+
+  listTables() { return this.req<ApiTable[]>(`${this.v1}/tables`) }
+  listViews(tableId: number) { return this.req<ApiView[]>(`${this.v1}/tables/${tableId}/views`) }
+  getView(viewId: number) { return this.req<ApiView>(`${this.v1}/views/${viewId}`) }
+  tableColumns(tableId: number) { return this.req<Column[]>(`${this.v1}/tables/${tableId}/columns`) }
+  viewColumns(viewId: number) { return this.req<Column[]>(`${this.v1}/views/${viewId}/columns`) }
+  tableRows(tableId: number, limit: number, offset: number, signal?: AbortSignal) {
+    return this.req<ApiRow[]>(`${this.v1}/tables/${tableId}/rows?limit=${limit}&offset=${offset}`, { signal, timeoutMs: 60000 })
+  }
+  viewRows(viewId: number, limit: number, offset: number, signal?: AbortSignal) {
+    return this.req<ApiRow[]>(`${this.v1}/views/${viewId}/rows?limit=${limit}&offset=${offset}`, { signal, timeoutMs: 60000 })
+  }
+  getRow(rowId: number) { return this.req<ApiRow>(`${this.v1}/rows/${rowId}`) }
+  createRowInTable(tableId: number, data: Record<string, unknown>) {
+    return this.req<ApiRow>(`${this.v1}/tables/${tableId}/rows`, { method: 'POST', body: { data } })
+  }
+  createRowInView(viewId: number, data: Record<string, unknown>) {
+    return this.req<ApiRow>(`${this.v1}/views/${viewId}/rows`, { method: 'POST', body: { data } })
+  }
+  updateRow(rowId: number, data: Record<string, unknown>, viewId?: number) {
+    return this.req<ApiRow>(`${this.v1}/rows/${rowId}`, {
+      method: 'PUT',
+      body: viewId ? { data, viewId } : { data },
+    })
+  }
+  deleteRow(rowId: number, viewId?: number) {
+    const path = viewId ? `${this.v1}/views/${viewId}/rows/${rowId}` : `${this.v1}/rows/${rowId}`
+    return this.req<ApiRow>(path, { method: 'DELETE' })
+  }
+
+  /**
+   * Tables API v2 index (tables + views shared directly with the user). Only works when the
+   * reverse proxy adds CORS headers for /ocs/v2.php/apps/tables/. Returns null otherwise.
+   */
+  async ocsInit(): Promise<{ tables: ApiTable[]; views: ApiView[] } | null> {
+    try {
+      const r = await this.req<{ ocs: { data: { tables: ApiTable[]; views: ApiView[] } } }>(
+        '/ocs/v2.php/apps/tables/api/2/init?format=json', { timeoutMs: 15000 }, { 'OCS-APIRequest': 'true' })
+      return r.ocs.data
+    } catch (e) {
+      if (e instanceof NetworkError || (e instanceof HttpError && e.status !== 401)) return null
+      throw e
+    }
+  }
+}
+
+// ---- API shapes (subset) ----
+
+export interface ApiPermissions extends Permissions {}
+
+export interface ApiView {
+  id: number
+  title: string
+  emoji: string | null
+  tableId: number
+  ownership: string
+  ownerDisplayName: string | null
+  description: string | null
+  columns?: number[]
+  columnSettings?: { columnId: number; order: number; readonly: boolean; mandatory: boolean }[]
+  sort: { columnId: number; mode: 'ASC' | 'DESC' }[] | null
+  filter: { columnId: number; operator: string; value: unknown }[][] | null
+  isShared: boolean
+  favorite?: boolean
+  onSharePermissions: ApiPermissions | null
+  rowsCount: number
+}
+
+export interface ApiTable {
+  id: number
+  title: string
+  emoji: string | null
+  ownership: string
+  ownerDisplayName: string
+  description: string
+  archived: boolean
+  favorite: boolean
+  isShared: boolean
+  onSharePermissions: ApiPermissions | null
+  rowsCount: number
+  views?: ApiView[]
+  columnOrder?: { columnId: number; order: number }[]
+  sort?: { columnId: number; mode: 'ASC' | 'DESC' }[] | null
+}
+
+export interface ApiRow {
+  id: number
+  tableId: number
+  createdBy: string
+  createdAt: string
+  lastEditBy: string
+  lastEditAt: string
+  data: { columnId: number; value: unknown }[] | null
+}
+
+// ---- mappers ----
+
+export function toStoredRow(acc: string, r: ApiRow): StoredRow {
+  const cells: Record<number, unknown> = {}
+  for (const c of r.data ?? []) cells[c.columnId] = c.value
+  return {
+    k: rowKey(acc, r.tableId, r.id),
+    acc,
+    tableId: r.tableId,
+    id: r.id,
+    createdBy: r.createdBy,
+    createdAt: r.createdAt,
+    lastEditBy: r.lastEditBy,
+    lastEditAt: r.lastEditAt,
+    cells,
+  }
+}
+
+export function tableToNode(acc: string, t: ApiTable, prev?: NodeMeta): NodeMeta {
+  return {
+    key: nodeKey(acc, 'table', t.id),
+    acc,
+    type: 'table',
+    id: t.id,
+    tableId: t.id,
+    title: t.title,
+    emoji: t.emoji,
+    description: t.description ?? null,
+    ownership: t.ownership,
+    ownerDisplayName: t.ownerDisplayName,
+    isShared: t.isShared,
+    archived: !!t.archived,
+    favorite: !!t.favorite,
+    permissions: t.onSharePermissions ?? null,
+    rowsCount: t.rowsCount ?? 0,
+    columnOrder: t.columnOrder,
+    sort: t.sort ?? [],
+    offline: prev?.offline ?? false,
+    lastSyncedAt: prev?.lastSyncedAt,
+    lastOpenedAt: prev?.lastOpenedAt,
+    syncError: prev?.syncError,
+  }
+}
+
+export function viewToNode(acc: string, v: ApiView, prev?: NodeMeta): NodeMeta {
+  return {
+    key: nodeKey(acc, 'view', v.id),
+    acc,
+    type: 'view',
+    id: v.id,
+    tableId: v.tableId,
+    title: v.title,
+    emoji: v.emoji,
+    description: v.description ?? null,
+    ownership: v.ownership,
+    ownerDisplayName: v.ownerDisplayName,
+    isShared: v.isShared,
+    archived: false,
+    favorite: !!v.favorite,
+    permissions: v.onSharePermissions ?? null,
+    rowsCount: v.rowsCount ?? 0,
+    filter: (v.filter ?? []) as NodeMeta['filter'],
+    sort: v.sort ?? [],
+    columnIds: v.columns,
+    columnSettings: v.columnSettings,
+    offline: prev?.offline ?? false,
+    lastSyncedAt: prev?.lastSyncedAt,
+    lastOpenedAt: prev?.lastOpenedAt,
+    syncError: prev?.syncError,
+  }
+}

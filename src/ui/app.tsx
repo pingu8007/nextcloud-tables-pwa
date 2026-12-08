@@ -1,0 +1,108 @@
+import { useEffect, useState } from 'preact/hooks'
+import { completeOAuth } from '../lib/auth'
+import type { Account } from '../lib/types'
+import { AccountDialog } from './account-dialog'
+import { Icon } from './icons'
+import { Navigation } from './nav'
+import { fullSync, startScheduler } from './scheduler'
+import { Settings } from './settings'
+import { useAccounts, useNodes, useOnline, useOutbox, useRoute, useSyncState } from './store'
+import { TableScreen } from './table-screen'
+
+export function App() {
+  const accounts = useAccounts()
+  const nodes = useNodes(accounts)
+  const sync = useSyncState()
+  const ops = useOutbox()
+  const online = useOnline()
+  const [route, go] = useRoute()
+  const [navOpen, setNavOpen] = useState(false)
+  const [addAccount, setAddAccount] = useState<null | { server?: string; user?: string; mode?: 'oauth' | 'token' }>(null)
+  const [settings, setSettings] = useState(false)
+  const [toast, setToast] = useState<string | null>(null)
+  const [updateReady, setUpdateReady] = useState(false)
+
+  useEffect(() => {
+    // OAuth redirect back: ?code=…&state=…
+    if (location.search) {
+      completeOAuth(location.search)
+        .then((acc) => { if (acc) { setToast(`已登入 ${acc.userId}`); fullSync(true) } })
+        .catch((e) => setToast((e as Error).message))
+        .finally(() => history.replaceState(null, '', location.pathname + location.hash))
+    }
+    startScheduler()
+    window.addEventListener('nct-update-ready', () => setUpdateReady(true))
+    if ((window as Window & { __nctUpdateReady?: boolean }).__nctUpdateReady) setUpdateReady(true)
+  }, [])
+
+  useEffect(() => {
+    if (!toast) return
+    const t = setTimeout(() => setToast(null), 5000)
+    return () => clearTimeout(t)
+  }, [toast])
+
+  const allNodes = Object.values(nodes).flat()
+  const node = route ? allNodes.find((n) => n.key === route) : undefined
+  const acc = node ? accounts?.find((a) => a.id === node.acc) : undefined
+  const anyRunning = Object.values(sync).some((s) => s.running)
+  const problems = ops.filter((o) => o.status === 'conflict' || o.status === 'failed').length
+  const authProblems = accounts?.filter((a) => a.authError).length ?? 0
+
+  const select = (k: string) => { go(k); setNavOpen(false) }
+  const relogin = (a: Account) => {
+    setSettings(false)
+    setAddAccount({ server: a.server, user: a.userId, mode: a.authType === 'oauth' ? 'oauth' : 'token' })
+  }
+
+  return (
+    <>
+      <header id="header">
+        <button class="header-btn menu-toggle" onClick={() => setNavOpen((o) => !o)} aria-label="選單" aria-expanded={navOpen}>
+          <Icon name="menu" />
+        </button>
+        <div class="brand"><Icon name="table" size={24} /><span>Tables</span></div>
+        <div class="title">{node ? `${node.emoji ?? ''} ${node.title}` : ''}</div>
+        {!online && <span class="header-btn" title="離線中" role="img" aria-label="離線中"><Icon name="cloud-off" /></span>}
+        <button class={`header-btn${anyRunning ? ' spin' : ''}`} onClick={() => setSettings(true)} aria-label="同步狀態">
+          <Icon name={problems + authProblems > 0 ? 'alert' : 'refresh'} />
+          {ops.length > 0 && <span class={`badge${problems ? ' warn' : ''}`}>{ops.length}</span>}
+        </button>
+      </header>
+      <div id="body">
+        {accounts && (
+          <Navigation accounts={accounts} nodes={nodes} sync={sync} current={route} onSelect={select}
+            onAddAccount={() => { setAddAccount({}); setNavOpen(false) }} onSettings={() => { setSettings(true); setNavOpen(false) }}
+            open={navOpen} onClose={() => setNavOpen(false)} />
+        )}
+        <main id="app-content">
+          {accounts && accounts.length === 0 ? (
+            <div class="empty">
+              <Icon name="table" size={64} />
+              <h2>歡迎使用 Tables 用戶端</h2>
+              <p>新增一個 Nextcloud 帳號開始使用。可同時登入多個伺服器與帳號，資料會保存在此裝置供離線檢視。</p>
+              <button class="btn primary" onClick={() => setAddAccount({})}><Icon name="plus" size={18} />新增帳號</button>
+            </div>
+          ) : node && acc ? (
+            <TableScreen key={node.key} acc={acc} node={node} sync={sync[acc.id]} online={online} />
+          ) : (
+            <div class="empty">
+              <Icon name="table" size={64} />
+              <h2>{route ? '找不到此表格或檢視' : '選擇一個表格或檢視'}</h2>
+              <p>{route ? '它可能已被刪除或不再與你共用。' : '從左側清單選擇要開啟的項目。'}</p>
+              <button class="btn menu-toggle" onClick={() => setNavOpen(true)}>開啟清單</button>
+            </div>
+          )}
+        </main>
+      </div>
+      {addAccount && <AccountDialog initial={addAccount} onClose={() => { setAddAccount(null); fullSync(true) }} />}
+      {settings && accounts && (
+        <Settings accounts={accounts} nodes={nodes} ops={ops} onClose={() => setSettings(false)} onRelogin={relogin}
+          updateReady={updateReady} onUpdate={() => window.dispatchEvent(new Event('nct-apply-update'))} />
+      )}
+      {toast && <div class="toast" role="status">{toast}<button onClick={() => setToast(null)}>關閉</button></div>}
+      {updateReady && !settings && !toast && (
+        <div class="toast" role="status">有新版本可用<button onClick={() => window.dispatchEvent(new Event('nct-apply-update'))}>重新載入</button></div>
+      )}
+    </>
+  )
+}

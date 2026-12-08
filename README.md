@@ -1,0 +1,227 @@
+# Tables for Nextcloud (PWA client)
+
+> **AI-generated content.** This repository is written and maintained by
+> Claude, an AI model made by Anthropic, acting on behalf of the repository
+> owner. That covers the code, tests, workflow, documentation and commit
+> messages. It has not yet been tested against a real Nextcloud server:
+> review before use. See [AI disclosure](#ai-disclosure).
+
+An offline-first PWA client for [Nextcloud Tables][tables]. It is a static
+site, deployed to GitHub Pages at <https://pingu8007.github.io/nextcloud-tables-pwa/>.
+
+- Several servers and accounts at once: OAuth 2.0 (authorization code +
+  refresh token) or app password
+- Tables and views: browse, add, edit and delete rows
+- Offline viewing; filtering (AND/OR groups, magic values such as `@me` and
+  `@datetime-date-today`), multi-column sorting and search keep working
+  offline
+- Offline edits go into an outbox and are uploaded once the connection is
+  back, with per-column conflict detection
+- Background sync: Background Sync uploads queued edits; Periodic Background
+  Sync refreshes pinned tables and views
+- Small footprint for low-end phones: IndexedDB storage, filtering and
+  sorting in a Web Worker, virtual scrolling (about 30 rows in the DOM), about
+  30 KB gzipped of JavaScript
+- Adjustable frozen columns, limited to a share of the screen width
+- The classic Nextcloud look (blue header bar), with a dark theme
+
+The UI is in Traditional Chinese.
+
+[tables]: https://apps.nextcloud.com/apps/tables
+
+## Build and deploy
+
+```sh
+npm ci
+npm test
+npm run build   # → dist/
+```
+
+The build uses relative paths (`base: './'`) and hash routing, so it works
+under a sub-path such as `https://<user>.github.io/<repo>/` with no 404
+fallback.
+
+- **GitHub Pages**: `.github/workflows/pages.yml` tests, builds and deploys
+  every push to `main`.
+- **Cloudflare Pages** (alternative): build command `npm run build`, output
+  directory `dist`. `public/_headers` sets cache and security headers there;
+  GitHub Pages ignores it.
+
+The production build writes a strict Content Security Policy into
+`index.html` (see `vite.config.ts`). `connect-src` allows any `https:` origin
+because users can add any Nextcloud server.
+
+### Demo build
+
+`npm run build:demo` builds into `dist-demo/` a version that talks to a fake
+Nextcloud running inside the browser (`src/demo.ts`, `test/mock-core.mjs`),
+with sample data, buttons to simulate going offline and a concurrent edit,
+and no service worker. It is for trying the UI where no server is reachable.
+The normal build contains none of this code.
+
+## Server requirements
+
+| Feature | Stock Nextcloud | Needs CORS from a reverse proxy |
+|---|---|---|
+| App password login, reading and writing tables and views (Tables API v1) | ✅ | — |
+| OAuth 2.0 login (token endpoint) | ❌ | ✅ |
+| Listing views shared directly with the user (Tables API v2 / OCS) | ❌ | ✅ (optional) |
+
+These behaviours were checked against the `nextcloud/server` and
+`nextcloud/tables` sources:
+
+- Tables API v1 (`/index.php/apps/tables/api/1/…`) is marked `#[CORS]` and
+  answers preflight requests, but `CORSMiddleware` then **only accepts HTTP
+  Basic auth**. The client therefore always sends `Basic <user>:<token>`.
+  App passwords and OAuth access tokens are both app tokens on the server, so
+  this works for both.
+- The OAuth token endpoint (`/index.php/apps/oauth2/api/v1/token`) and the OCS
+  endpoints send no CORS headers. Browsers block their responses unless a
+  reverse proxy adds them.
+- Nextcloud's OAuth does not support PKCE and requires a client secret, so
+  the secret is stored on the device. It is as sensitive as an app password.
+
+### Registering an OAuth client
+
+An admin adds a client under *Administration settings → Security → OAuth 2.0
+clients*. The redirect URI must match the app's address exactly, for this
+deployment `https://pingu8007.github.io/nextcloud-tables-pwa/`. The login
+dialog shows the value to use.
+
+### Traefik (Docker labels)
+
+Add CORS on two paths only. Replace `<NC_HOST>`, `<APP_ORIGIN>` and the
+service name; reuse the entry point and TLS settings of your existing
+Nextcloud router.
+
+```yaml
+labels:
+  - traefik.http.middlewares.nct-cors.headers.accesscontrolalloworiginlist=<APP_ORIGIN>   # e.g. https://pingu8007.github.io
+  - traefik.http.middlewares.nct-cors.headers.accesscontrolallowmethods=GET,POST,PUT,DELETE,OPTIONS
+  - traefik.http.middlewares.nct-cors.headers.accesscontrolallowheaders=Authorization,Content-Type,Accept,OCS-APIRequest
+  - traefik.http.middlewares.nct-cors.headers.accesscontrolmaxage=86400
+  - traefik.http.middlewares.nct-cors.headers.addvaryheader=true
+  - traefik.http.routers.nextcloud-cors.rule=Host(`<NC_HOST>`) && (Path(`/index.php/apps/oauth2/api/v1/token`) || PathPrefix(`/ocs/v2.php/apps/tables/api/2/`))
+  - traefik.http.routers.nextcloud-cors.priority=1000
+  - traefik.http.routers.nextcloud-cors.middlewares=nct-cors
+  - traefik.http.routers.nextcloud-cors.service=<nextcloud service>
+```
+
+Traefik's headers middleware answers preflight requests itself. Do not apply
+it to `/index.php/apps/tables/api/1/`: Nextcloud already sends
+`Access-Control-Allow-Origin` there, and a duplicate header makes browsers
+reject the response. Do **not** set `Access-Control-Allow-Credentials: true`:
+the client sends no cookies, and enabling it only widens CSRF exposure.
+
+### nginx
+
+```nginx
+location = /index.php/apps/oauth2/api/v1/token {
+    add_header Access-Control-Allow-Origin "<APP_ORIGIN>" always;
+    add_header Vary Origin always;
+    if ($request_method = OPTIONS) { add_header Access-Control-Allow-Origin "<APP_ORIGIN>"; add_header Access-Control-Allow-Methods "POST, OPTIONS"; add_header Access-Control-Allow-Headers "Content-Type"; return 204; }
+    # …the same fastcgi / proxy settings as your existing index.php location
+}
+```
+
+Do the same for `/ocs/v2.php/apps/tables/api/2/`, adding `Authorization,
+OCS-APIRequest` to the allowed headers.
+
+## Architecture
+
+```
+src/
+  lib/          no DOM access; shared by the window, the worker and the service worker
+    api.ts        Tables API v1 client (Basic auth, timeouts, error classes)
+    auth.ts       app password / OAuth login, refresh-token rotation (Web Locks across tabs and the SW)
+    db.ts         IndexedDB: accounts / nodes / columns / rows / members / outbox / meta
+    outbox.ts     local edit queue (coalescing, reverts, temporary ids) and overlay
+    sync.ts       push → navigation list → paged download (500 rows/page); one sync per account (Web Locks)
+    query.ts      offline filter/sort engine, following the Tables web frontend and ColumnsHelper.php
+    values.ts     display, comparison, serialization and validation per column type
+  workers/query.worker.ts   holds only the open table; the UI fetches 100-row chunks on demand
+  sw.ts         app-shell precache, Background Sync, Periodic Sync
+  ui/           Preact components
+```
+
+**Data model.** `rows` holds server state only. Local edits live in `outbox`
+and are overlaid at display time, so downloading new data never overwrites
+unsent edits. A view's row ids are stored in `members`. Views may carry only
+some columns; their rows are merged into existing records instead of
+clearing other cells.
+
+**Conflicts.** Before uploading an edit, the client reads the row from the
+server. If `lastEditAt` changed *and* a column you edited now holds a
+different value on the server, the edit is marked as a conflict and you
+choose which version to keep. Changes to other columns are merged
+automatically. If the row was deleted on the server, you can recreate it
+from your version.
+
+**View filters.** A view's own filter runs on the server and is not
+re-evaluated locally, so differences between the local and the server's SQL
+semantics cannot hide rows. Your own filters and sorting run entirely
+locally and work offline.
+
+**When it syncs.**
+- In the foreground: on start, when the connection comes back, when the app
+  returns to the foreground (after 5 minutes), and every 5 minutes while open
+- After an edit: within 1.5 seconds
+- In the background: Chromium's Background Sync uploads edits when the
+  connection comes back, even if the app is closed; Periodic Sync refreshes
+  pinned items on the browser's schedule, only for an installed app
+- With Data Saver on, background runs only upload edits
+
+## Known limitations
+
+- User/group and relation columns are read-only: picking users needs the
+  autocomplete API, which is OCS and has no CORS.
+- Without OCS, views shared directly with you (without the whole table) are
+  not listed. Add one by id under Settings, or configure CORS for OCS as
+  above.
+- On iOS, an app added to the home screen finishes OAuth in Safari, which
+  does not share storage with the app. Use an app password on iOS, or log in
+  with OAuth in Safari before adding the app to the home screen.
+- Safari and Firefox do not support Background Sync; edits upload the next
+  time the app is opened.
+- Editing columns or table structure, import/export and Contexts are not
+  supported yet.
+
+## Testing
+
+```sh
+npm test                           # unit + integration tests (fake-indexeddb + built-in mock server)
+node test/mock-server.mjs 8081     # mock Nextcloud for manual testing: user alice / app-pass-1, 1200 rows; --cors simulates a reverse proxy
+```
+
+The mock server reproduces the CORS and auth behaviour of a stock server as
+described above. End-to-end runs in Chrome against it covered login, a
+1200-row table, filtering and sorting, an offline reload, an offline edit and
+its upload, and a conflict.
+
+## AI disclosure
+
+- **Authored by AI**: every file in this repository except `LICENSE` was
+  generated by Claude (Anthropic). `LICENSE` is the unmodified AGPL-3.0 text.
+- **Maintained by AI**: commits and CI changes are made by Claude. Commits
+  carry a `Co-Authored-By: Claude` trailer.
+- **Human involvement**: the owner sets the requirements and project rules
+  and reviews the result in use. The owner does not review each change line
+  by line.
+- **Sources consulted**: API behaviour was checked by reading the
+  `nextcloud/server` and `nextcloud/tables` sources. No code from them is
+  copied here; the filter semantics are reimplemented.
+- **Verification state**: tested only against the mock server in
+  `test/mock-core.mjs` and in Chrome. Not yet tested against a real
+  Nextcloud instance, Safari or Firefox. Nothing is claimed to work beyond
+  that.
+
+## Project rules
+
+- No paid resources. CI uses only standard GitHub-hosted runners and GitHub
+  Pages, which are free for public repositories.
+- No private information: examples use placeholders.
+
+## License
+
+AGPL-3.0-or-later. Icons are from Material Design Icons (Pictogrammers,
+Apache-2.0). This project is not affiliated with Nextcloud GmbH.

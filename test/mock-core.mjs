@@ -1,0 +1,158 @@
+// Pure request handler shared by the Node mock server (tests) and the in-browser demo.
+export function createState() {
+  const opts = [{ id: 1, label: '待辦' }, { id: 2, label: '進行中' }, { id: 3, label: '完成' }]
+  const base = { tableId: 1, createdBy: 'alice', createdAt: '2024-01-01 00:00:00', lastEditBy: 'alice', lastEditAt: '2024-01-01 00:00:00', description: '', mandatory: false, numberDefault: null, numberMin: null, numberMax: null, numberDecimals: 0, numberPrefix: '', numberSuffix: '', textDefault: '', textAllowedPattern: '', textMaxLength: -1, selectionOptions: null, selectionDefault: null, datetimeDefault: '', usergroupDefault: [], usergroupMultipleItems: null }
+  const columns = [
+    { ...base, id: 1, title: '任務', type: 'text', subtype: 'line', mandatory: true },
+    { ...base, id: 2, title: '狀態', type: 'selection', subtype: '', selectionOptions: opts },
+    { ...base, id: 3, title: '優先度', type: 'number', subtype: 'stars' },
+    { ...base, id: 4, title: '到期日', type: 'datetime', subtype: 'date' },
+    { ...base, id: 5, title: '完成', type: 'selection', subtype: 'check' },
+    { ...base, id: 6, title: '進度', type: 'number', subtype: 'progress' },
+    { ...base, id: 7, title: '備註', type: 'text', subtype: 'long' },
+  ]
+  const rows = []
+  const words = ['整理', '撰寫', '審查', '部署', '測試', '設計', '修正', '更新']
+  const objs = ['報表', '文件', 'API', '首頁', '資料庫', '備份', '權限', '通知']
+  for (let i = 1; i <= 1200; i++) {
+    rows.push({
+      id: i, tableId: 1, createdBy: 'alice', createdAt: '2024-01-01 00:00:00', lastEditBy: 'alice', lastEditAt: '2024-01-01 00:00:00',
+      data: [
+        { columnId: 1, value: `${words[i % 8]}${objs[(i * 7) % 8]} #${i}` },
+        { columnId: 2, value: (i % 3) + 1 },
+        { columnId: 3, value: i % 6 },
+        { columnId: 4, value: `2024-${String((i % 12) + 1).padStart(2, '0')}-${String((i % 28) + 1).padStart(2, '0')}` },
+        { columnId: 5, value: i % 3 === 2 ? 'true' : 'false' },
+        { columnId: 6, value: (i * 13) % 101 },
+        { columnId: 7, value: i % 5 === 0 ? `第 ${i} 項的補充說明` : '' },
+      ],
+    })
+  }
+  return {
+    users: { alice: 'app-pass-1' },
+    tokens: {}, // oauth access tokens → user
+    codes: {},
+    refresh: {},
+    tables: [{ id: 1, title: '專案任務', emoji: '📋', ownership: 'alice', ownerDisplayName: 'Alice', description: '', archived: false, favorite: false, isShared: false, onSharePermissions: null, rowsCount: 1200, columnOrder: [] }],
+    columns,
+    views: [{ id: 5, title: '進行中', emoji: '🚧', tableId: 1, ownership: 'alice', ownerDisplayName: 'Alice', description: '', columns: [1, 2, 3, 4], columnSettings: [{ columnId: 1, order: 0, readonly: false, mandatory: false }, { columnId: 2, order: 1, readonly: false, mandatory: false }, { columnId: 3, order: 2, readonly: false, mandatory: false }, { columnId: 4, order: 3, readonly: false, mandatory: false }], sort: [{ columnId: 3, mode: 'DESC' }], filter: [[{ columnId: 2, operator: 'is-equal', value: '@selection-id-2' }]], isShared: false, onSharePermissions: null, rowsCount: 0 }],
+    rows,
+    nextRowId: 5000,
+    log: [],
+    clock: 0,
+  }
+}
+
+const now = (s) => `2024-03-01 00:00:${String(++s.clock % 60).padStart(2, '0')}`
+
+
+/**
+ * Handle one request. Returns { status, data, headers, location }.
+ * req: { method, url (path + query), headers (lowercase keys), body (string) }
+ */
+export function handle(state, req, { cors = false, redirectUri = '' } = {}) {
+  const v1 = '/index.php/apps/tables/api/1'
+  const url = new URL(req.url, 'http://x')
+  const origin = req.headers.origin
+  const p = url.pathname
+  const body = req.body ?? ''
+  state.log.push(`${req.method} ${p}`)
+  const send = (status, data, headers = {}) => ({ status, data, headers })
+  const corsV1 = origin ? { 'Access-Control-Allow-Origin': origin } : {}
+  const corsProxy = cors && origin ? { 'Access-Control-Allow-Origin': origin, 'Access-Control-Allow-Headers': 'Authorization, Content-Type, Accept, OCS-APIRequest', 'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS' } : {}
+
+  // ---- test control ----
+  if (p === '/__ctl/edit') {
+    const { rowId, columnId, value } = JSON.parse(body)
+    const r = state.rows.find((x) => x.id === rowId)
+    const cell = r.data.find((d) => d.columnId === columnId)
+    if (cell) cell.value = value; else r.data.push({ columnId, value })
+    r.lastEditAt = now(state); r.lastEditBy = 'bob'
+    return send(200, r)
+  }
+  if (p === '/__ctl/row') return send(200, state.rows.find((x) => x.id === Number(url.searchParams.get('id'))) ?? null)
+
+  // ---- OAuth ----
+  if (p === '/index.php/apps/oauth2/authorize') {
+    const code = 'code-' + Math.random().toString(36).slice(2)
+    state.codes[code] = 'alice'
+    return { status: 303, data: undefined, headers: { Location: `${redirectUri}?code=${code}&state=${url.searchParams.get('state')}` } }
+  }
+  if (p === '/index.php/apps/oauth2/api/v1/token') {
+    if (req.method === 'OPTIONS') return send(204, undefined, corsProxy)
+    const f = new URLSearchParams(body)
+    let user
+    if (f.get('grant_type') === 'authorization_code') { user = state.codes[f.get('code')]; delete state.codes[f.get('code')] }
+    else { user = state.refresh[f.get('refresh_token')]; delete state.refresh[f.get('refresh_token')] }
+    if (!user) return send(400, { error: 'invalid_request' }, corsProxy)
+    const at = 'at-' + Math.random().toString(36).slice(2), rt = 'rt-' + Math.random().toString(36).slice(2)
+    state.tokens[at] = user; state.refresh[rt] = user
+    return send(200, { access_token: at, token_type: 'Bearer', expires_in: 3600, refresh_token: rt, user_id: user }, corsProxy)
+  }
+
+  // ---- OCS (Tables API v2) ----
+  if (p.startsWith('/ocs/')) {
+    if (req.method === 'OPTIONS') return send(cors ? 204 : 405, undefined, corsProxy)
+    if (!cors) return send(404, { message: 'no' })
+    return send(200, { ocs: { meta: { status: 'ok' }, data: { tables: state.tables.map((t) => ({ ...t, views: state.views.filter((v) => v.tableId === t.id) })), views: [] } } }, corsProxy)
+  }
+
+  if (!p.startsWith(v1)) return send(404, { message: 'not found' })
+  if (req.method === 'OPTIONS') {
+    return send(200, undefined, { 'Access-Control-Allow-Origin': origin || '*', 'Access-Control-Allow-Methods': 'PUT, POST, GET, DELETE, PATCH', 'Access-Control-Allow-Headers': 'Authorization, Content-Type, Accept', 'Access-Control-Max-Age': '1728000' })
+  }
+  // CORSMiddleware: Basic auth required
+  const auth = req.headers.authorization ?? ''
+  const [u, pw] = auth.startsWith('Basic ') ? new TextDecoder().decode(Uint8Array.from(atob(auth.slice(6)), (c) => c.charCodeAt(0))).split(':') : []
+  const ok = u && (state.users[u] === pw || state.tokens[pw] === u)
+  if (!ok) return send(401, { message: 'CORS requires basic auth' }, corsV1)
+
+  const path = p.slice(v1.length)
+  const json = body ? JSON.parse(body) : {}
+  const page = (list) => {
+    const limit = Number(url.searchParams.get('limit') ?? 1e9), offset = Number(url.searchParams.get('offset') ?? 0)
+    return list.slice(offset, offset + limit)
+  }
+  const viewRows = (v) => state.rows.filter((r) => v.filter.every((g) => g.every((f) => {
+    const id = Number(String(f.value).replace('@selection-id-', ''))
+    return r.data.find((d) => d.columnId === f.columnId)?.value === id
+  }))).map((r) => ({ ...r, data: r.data.filter((d) => v.columns.includes(d.columnId)) }))
+  const setData = (r, data) => {
+    for (const [k, val] of Object.entries(data)) {
+      const cell = r.data.find((d) => d.columnId === Number(k))
+      if (cell) cell.value = val; else r.data.push({ columnId: Number(k), value: val })
+    }
+    r.lastEditAt = now(state); r.lastEditBy = u
+  }
+  let m
+  if (req.method === 'GET' && path === '/tables') return send(200, state.tables.map((t) => ({ ...t, views: state.views.filter((v) => v.tableId === t.id) })), corsV1)
+  if (req.method === 'GET' && (m = path.match(/^\/tables\/(\d+)\/columns$/))) return send(200, state.columns, corsV1)
+  if (req.method === 'GET' && (m = path.match(/^\/views\/(\d+)\/columns$/))) {
+    const v = state.views.find((x) => x.id === Number(m[1]))
+    return send(200, state.columns.filter((c) => v.columns.includes(c.id)), corsV1)
+  }
+  if (req.method === 'GET' && (m = path.match(/^\/views\/(\d+)$/))) return send(200, state.views.find((x) => x.id === Number(m[1])), corsV1)
+  if (req.method === 'GET' && (m = path.match(/^\/tables\/(\d+)\/rows$/))) return send(200, page(state.rows), corsV1)
+  if (req.method === 'GET' && (m = path.match(/^\/views\/(\d+)\/rows$/))) return send(200, page(viewRows(state.views.find((x) => x.id === Number(m[1])))), corsV1)
+  if (req.method === 'POST' && (m = path.match(/^\/(tables|views)\/(\d+)\/rows$/))) {
+    const t = now(state)
+    const r = { id: state.nextRowId++, tableId: 1, createdBy: u, createdAt: t, lastEditBy: u, lastEditAt: t, data: [] }
+    setData(r, json.data)
+    state.rows.push(r)
+    return send(200, r, corsV1)
+  }
+  if ((m = path.match(/^\/rows\/(\d+)$/))) {
+    const r = state.rows.find((x) => x.id === Number(m[1]))
+    if (!r) return send(404, { message: 'Row not found' }, corsV1)
+    if (req.method === 'GET') return send(200, r, corsV1)
+    if (req.method === 'PUT') { setData(r, json.data); return send(200, r, corsV1) }
+    if (req.method === 'DELETE') { state.rows = state.rows.filter((x) => x !== r); return send(200, r, corsV1) }
+  }
+  if (req.method === 'DELETE' && (m = path.match(/^\/views\/(\d+)\/rows\/(\d+)$/))) {
+    const r = state.rows.find((x) => x.id === Number(m[2]))
+    if (!r) return send(404, { message: 'Row not found' }, corsV1)
+    state.rows = state.rows.filter((x) => x !== r)
+    return send(200, r, corsV1)
+  }
+  return send(404, { message: 'no route ' + path }, corsV1)
+}
