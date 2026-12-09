@@ -22,10 +22,11 @@ Working notes:
 
 - Repository content (code, comments, docs, commit messages) is in English.
   The app's UI strings are Traditional Chinese.
-- State plainly what has and has not been verified. So far the client has
-  only been tested against the mock server in `test/mock-core.mjs`, not
-  against a real Nextcloud instance. Only the owner can test against a real
-  server.
+- State plainly what has and has not been verified. Besides the mock server
+  in `test/mock-core.mjs`, Claude can run a local Nextcloud for testing
+  (PHP is available in its workspace; server source from GitHub, Tables
+  release tarball from nextcloud-releases). Production use is only tested by
+  the owner.
 - Before changing sync, auth or CORS behaviour, re-check the claims in the
   README's "Server requirements" section against the current
   `nextcloud/server` and `nextcloud/tables` sources.

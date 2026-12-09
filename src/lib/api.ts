@@ -219,6 +219,22 @@ export interface ApiRow {
 
 // ---- mappers ----
 
+const ALL: Permissions = { read: true, create: true, update: true, delete: true, manage: true }
+
+/**
+ * Effective permissions, following the Tables web frontend (permissionsMixin.js):
+ * share permissions only apply to elements shared with the user. The owner, and
+ * anyone with manage rights, may do everything. Tables reports read-only
+ * onSharePermissions even for the owner's unshared tables. null = everything.
+ */
+export function effectivePermissions(acc: string, el: { isShared: boolean; ownership: string; onSharePermissions: ApiPermissions | null }): Permissions | null {
+  const userId = acc.slice(0, acc.lastIndexOf('@'))
+  if (!el.isShared || el.ownership === userId) return null
+  const p = el.onSharePermissions
+  if (!p) return null
+  return p.manage ? ALL : p
+}
+
 export function toStoredRow(acc: string, r: ApiRow): StoredRow {
   const cells: Record<number, unknown> = {}
   for (const c of r.data ?? []) cells[c.columnId] = c.value
@@ -250,7 +266,7 @@ export function tableToNode(acc: string, t: ApiTable, prev?: NodeMeta): NodeMeta
     isShared: t.isShared,
     archived: !!t.archived,
     favorite: !!t.favorite,
-    permissions: t.onSharePermissions ?? null,
+    permissions: effectivePermissions(acc, t),
     rowsCount: t.rowsCount ?? 0,
     columnOrder: t.columnOrder,
     sort: t.sort ?? [],
@@ -276,7 +292,7 @@ export function viewToNode(acc: string, v: ApiView, prev?: NodeMeta): NodeMeta {
     isShared: v.isShared,
     archived: false,
     favorite: !!v.favorite,
-    permissions: v.onSharePermissions ?? null,
+    permissions: effectivePermissions(acc, v),
     rowsCount: v.rowsCount ?? 0,
     filter: (v.filter ?? []) as NodeMeta['filter'],
     sort: v.sort ?? [],

@@ -3,8 +3,8 @@
 > **AI-generated content.** This repository is written and maintained by
 > Claude, an AI model made by Anthropic, acting on behalf of the repository
 > owner. That covers the code, tests, workflow, documentation and commit
-> messages. It has not yet been tested against a real Nextcloud server:
-> review before use. See [AI disclosure](#ai-disclosure).
+> messages. It has been tested against a local Nextcloud test server, not yet
+> in production use: review before use. See [AI disclosure](#ai-disclosure).
 
 An offline-first PWA client for [Nextcloud Tables][tables]. It is a static
 site, deployed to GitHub Pages at <https://pingu8007.github.io/nextcloud-tables-pwa/>.
@@ -199,6 +199,11 @@ described above. End-to-end runs in Chrome against it covered login, a
 1200-row table, filtering and sorting, an offline reload, an offline edit and
 its upload, and a conflict.
 
+The client was also run in Chrome against a local Nextcloud 35.0.3 with Tables
+2.5.0 (PHP 8.3 built-in server, SQLite): app password login from another
+origin, listing, opening a table, and adding a row. The same server confirmed
+the CORS behaviour in [Server requirements](#server-requirements).
+
 ## AI disclosure
 
 - **Authored by AI**: every file in this repository except `LICENSE` was
@@ -211,10 +216,11 @@ its upload, and a conflict.
 - **Sources consulted**: API behaviour was checked by reading the
   `nextcloud/server` and `nextcloud/tables` sources. No code from them is
   copied here; the filter semantics are reimplemented.
-- **Verification state**: tested only against the mock server in
-  `test/mock-core.mjs` and in Chrome. Not yet tested against a real
-  Nextcloud instance, Safari or Firefox. Nothing is claimed to work beyond
-  that.
+- **Verification state**: tested against the mock server in
+  `test/mock-core.mjs`, and in Chrome against a local Nextcloud 35.0.3 with
+  Tables 2.5.0 (see [Testing](#testing)). Not yet tested in production use,
+  with OAuth against a real server, or in Safari or Firefox. Nothing is
+  claimed to work beyond that.
 
 ## Project rules
 
