@@ -9,7 +9,7 @@ declare const __VERSION__: string
 
 const CACHE = `nct-shell-${__VERSION__}`
 
-// Nextcloud app build: the tables_offline app prepends `self.__NCT = {assetBase, shell}`
+// Nextcloud app build: the tables_pwa app prepends `self.__NCT = {assetBase, shell}`
 // (static files live under the app folder, the page under the app route).
 const NC = (self as unknown as { __NCT?: { assetBase: string; shell: string; worker: string } }).__NCT
 const assetBase = NC ? new URL(NC.assetBase, self.location.origin).href : self.registration.scope

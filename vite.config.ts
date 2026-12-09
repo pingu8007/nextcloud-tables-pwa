@@ -74,7 +74,7 @@ function serviceWorker(nextcloud: boolean): Plugin {
 
 export default defineConfig(({ mode }) => ({
   base: './',
-  // mode "nextcloud": client for the tables_offline Nextcloud app (see nextcloud-app/)
+  // mode "nextcloud": client for the tables_pwa Nextcloud app (see nextcloud-app/)
   esbuild: { jsx: 'automatic', jsxImportSource: 'preact' },
   build: {
     target: 'es2020',

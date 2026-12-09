@@ -60,9 +60,10 @@ with sample data, buttons to simulate going offline and a concurrent edit,
 and no service worker. It is for trying the UI where no server is reachable.
 The normal build contains none of this code.
 
-## Nextcloud app (`tables_offline`)
+## Nextcloud app (`tables_pwa`)
 
-The same client can be installed into Nextcloud as an app. It then runs on
+The same client can be installed into Nextcloud as an app, with the app id
+`tables_pwa` (app ids allow only lowercase letters, digits and underscores). It then runs on
 Nextcloud's own origin as a standalone full-screen page (no Nextcloud header
 or core scripts, to stay light and to start offline), opened from the app
 menu as *Tables Offline*.
@@ -85,22 +86,22 @@ the latest Tables release (2.5.0).
 
 ```sh
 npm ci
-npm run package:nextcloud    # → build/tables_offline-<version>.tar.gz
+npm run package:nextcloud    # → build/tables_pwa-<version>.tar.gz
 ```
 
 CI builds the same tarball on every push (workflow *Nextcloud app package*,
-artifact `tables_offline`).
+artifact `tables_pwa`).
 
 Install it like any manually installed app: unpack the tarball into an apps
 folder (the official Docker image uses `custom_apps/`), then enable it. Enabling
-an app changes the server's app configuration; `occ app:disable tables_offline`
+an app changes the server's app configuration; `occ app:disable tables_pwa`
 reverts it.
 
 ```sh
-tar -xzf tables_offline-<version>.tar.gz -C /var/www/html/custom_apps/
-sudo -u www-data php occ app:enable tables_offline
+tar -xzf tables_pwa-<version>.tar.gz -C /var/www/html/custom_apps/
+sudo -u www-data php occ app:enable tables_pwa
 # official Docker image:
-docker exec -u www-data <container> php occ app:enable tables_offline
+docker exec -u www-data <container> php occ app:enable tables_pwa
 ```
 
 The app is not signed. Nextcloud's integrity check only verifies apps that
@@ -112,8 +113,8 @@ in `custom_apps/` does not trigger an integrity warning.
 - `PageController` serves the built `static/index.html` as a blank template
   (no layout), with Nextcloud's CSP nonce on the script tag and
   `worker-src 'self'` added to the policy.
-- The service worker (`/apps/tables_offline/sw.js`) and the query Web Worker
-  (`/apps/tables_offline/worker.js`) are served from app routes, not from the
+- The service worker (`/apps/tables_pwa/sw.js`) and the query Web Worker
+  (`/apps/tables_pwa/worker.js`) are served from app routes, not from the
   static folder. A service worker's default scope is its script's folder, and
   a worker script is matched against service worker scopes by its own URL;
   the static folder (`/custom_apps/…`) is outside the app route.
@@ -217,7 +218,7 @@ src/
   sw.ts         app-shell precache, Background Sync, Periodic Sync
   nextcloud.ts  Nextcloud app build: paths from the page, logged-in user check
   ui/           Preact components
-nextcloud-app/  the tables_offline Nextcloud app (PHP); the client is built into static/
+nextcloud-app/  the tables_pwa Nextcloud app (PHP); the client is built into static/
 ```
 
 The build mode decides the target: default = PWA, `demo` = in-browser mock

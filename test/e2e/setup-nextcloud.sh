@@ -34,6 +34,6 @@ $CONFIG["trusted_domains"][] = "localhost";
 file_put_contents($f, "<?php\n\$CONFIG = " . var_export($CONFIG, true) . ";\n");'
 php occ app:enable tables
 OC_PASS="$ALICE_PASS" php occ user:add --password-from-env --display-name="Alice Chen" alice
-tar -xzf "$REPO"/build/tables_offline-*.tar.gz -C custom_apps/
-php occ app:enable tables_offline
+tar -xzf "$REPO"/build/tables_pwa-*.tar.gz -C custom_apps/
+php occ app:enable tables_pwa
 php occ status

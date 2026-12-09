@@ -1,5 +1,5 @@
 // Nextcloud app build only (VITE_TARGET=nextcloud): the page is served by the
-// tables_offline app on the same origin as Nextcloud. The account is always the
+// tables_pwa app on the same origin as Nextcloud. The account is always the
 // logged-in user; there is no OAuth, app password or account management.
 import { HttpError, NetworkError, rawRequest } from './lib/api'
 import { emit } from './lib/bus'

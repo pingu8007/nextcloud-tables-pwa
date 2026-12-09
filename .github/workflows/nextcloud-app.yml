@@ -1,6 +1,6 @@
 name: Nextcloud app package
 
-# Builds the tables_offline Nextcloud app (nextcloud-app/ + the client built in
+# Builds the tables_pwa Nextcloud app (nextcloud-app/ + the client built in
 # "nextcloud" mode) and uploads the installable tarball as a workflow artifact.
 
 on:
@@ -29,6 +29,6 @@ jobs:
       - run: npm run package:nextcloud
       - uses: actions/upload-artifact@v4
         with:
-          name: tables_offline
+          name: tables_pwa
           path: build/*.tar.gz
           retention-days: 30

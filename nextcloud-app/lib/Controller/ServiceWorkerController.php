@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-namespace OCA\TablesOffline\Controller;
+namespace OCA\TablesPwa\Controller;
 
 use OCP\App\IAppManager;
 use OCP\AppFramework\Controller;

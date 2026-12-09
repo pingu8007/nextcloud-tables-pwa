@@ -1,4 +1,4 @@
-# End-to-end test of the tables_offline app against a local Nextcloud (see setup-nextcloud.sh):
+# End-to-end test of the tables_pwa app against a local Nextcloud (see setup-nextcloud.sh):
 # log in through Nextcloud's form, open a table, reload offline from the service worker,
 # edit offline, reconnect, and check the edit on the server.
 #   pip install playwright && python test/e2e/nextcloud_app.py
@@ -7,7 +7,7 @@ from playwright.sync_api import sync_playwright
 NC = os.environ.get('NC_URL', 'http://localhost:8090')
 USER = os.environ.get('NC_USER', 'alice')
 PASS = os.environ.get('NC_PASS', 'Alice-Pass-123')
-APP = NC + '/index.php/apps/tables_offline/'
+APP = NC + '/index.php/apps/tables_pwa/'
 OUT = os.environ.get('OUT_DIR', '/tmp/')
 CHROME = os.environ.get('CHROME')  # optional browser executable
 errs = []
@@ -29,7 +29,7 @@ with sync_playwright() as p:
     page.fill('input[name=user]', USER)
     page.fill('input[name=password]', PASS)
     page.click('button[type=submit]')
-    page.wait_for_url('**/apps/tables_offline/**', timeout=60000)
+    page.wait_for_url('**/apps/tables_pwa/**', timeout=60000)
     page.click('.header-btn[aria-label=選單]')
     page.wait_for_selector('.nav-item:not(.child) .emoji', timeout=30000)
     page.wait_for_selector('.nav-item .meta', timeout=30000)

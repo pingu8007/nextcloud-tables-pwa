@@ -1,4 +1,4 @@
-// Pack nextcloud-app/ (with the built client in static/) as build/tables_offline-<version>.tar.gz,
+// Pack nextcloud-app/ (with the built client in static/) as build/tables_pwa-<version>.tar.gz,
 // laid out as Nextcloud expects: a top-level folder named after the app id.
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync } from 'node:fs'

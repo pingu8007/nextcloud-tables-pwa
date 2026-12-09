@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-namespace OCA\TablesOffline\Controller;
+namespace OCA\TablesPwa\Controller;
 
 use OCP\App\IAppManager;
 use OCP\AppFramework\Controller;
@@ -41,7 +41,7 @@ class PageController extends Controller {
 	public function index(): Response {
 		$html = @file_get_contents(__DIR__ . '/../../static/index.html');
 		if ($html === false) {
-			return new DataDisplayResponse('tables_offline: client build missing (static/index.html)', Http::STATUS_INTERNAL_SERVER_ERROR,
+			return new DataDisplayResponse('tables_pwa: client build missing (static/index.html)', Http::STATUS_INTERNAL_SERVER_ERROR,
 				['Content-Type' => 'text/plain; charset=utf-8']);
 		}
 
