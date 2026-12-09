@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { rawRequest } from '../src/lib/api'
+import { rawRequest, TablesClient } from '../src/lib/api'
+import type { Account } from '../src/lib/types'
 
 afterEach(() => vi.unstubAllGlobals())
 
@@ -22,5 +23,17 @@ describe('rawRequest in session mode (Nextcloud app build)', () => {
     const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit]
     expect(init.credentials).toBe('omit')
     expect((init.headers as Record<string, string>).Authorization).toBe('Basic ' + btoa('alice:secret'))
+  })
+
+  it('uses the login name, not the user id, for Basic auth with an app token', async () => {
+    const fetchMock = vi.fn(async () => new Response('[]', { status: 200 }))
+    vi.stubGlobal('fetch', fetchMock)
+    const acc: Account = {
+      id: 'x', server: 'https://cloud.example.com', userId: 'alice', loginName: 'alice@example.com', displayName: 'Alice',
+      authType: 'oauth', secret: 'tok', expiresAt: Date.now() + 60_000, createdAt: 0,
+    }
+    await new TablesClient(acc, async (a) => a.secret).listTables()
+    const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit]
+    expect((init.headers as Record<string, string>).Authorization).toBe('Basic ' + btoa('alice@example.com:tok'))
   })
 })

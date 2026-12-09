@@ -27,6 +27,7 @@ export function AccountDialog({ onClose, initial }: {
   const [secret, setSecret] = useState('')
   const [clientId, setClientId] = useState('')
   const [clientSecret, setClientSecret] = useState('')
+  const [oauthLogin, setOauthLogin] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
 
@@ -39,7 +40,7 @@ export function AccountDialog({ onClose, initial }: {
         await loginWithAppPassword(server, user, secret)
         onClose()
       } else {
-        location.assign(await beginOAuth(server, clientId, clientSecret))
+        location.assign(await beginOAuth(server, clientId, clientSecret, oauthLogin))
       }
     } catch (err) {
       setError(explain(err))
@@ -71,10 +72,10 @@ export function AccountDialog({ onClose, initial }: {
         {mode === 'token' ? (
           <>
             <label class="field">
-              <span>使用者名稱</span>
+              <span>登入名稱</span>
               <input type="text" required value={user} onInput={(e) => setUser(e.currentTarget.value)}
                 autocomplete="username" autocapitalize="off" spellcheck={false} />
-              <div class="hint">建立 app password 時顯示的使用者名稱。</div>
+              <div class="hint">建立 app password 時顯示的登入名稱（可能是 e-mail）。</div>
             </label>
             <label class="field">
               <span>App password</span>
@@ -96,6 +97,11 @@ export function AccountDialog({ onClose, initial }: {
             <label class="field">
               <span>Client secret</span>
               <input type="password" required value={clientSecret} onInput={(e) => setClientSecret(e.currentTarget.value)} />
+            </label>
+            <label class="field">
+              <span>Nextcloud 登入名稱（選填）</span>
+              <input type="text" value={oauthLogin} onInput={(e) => setOauthLogin(e.currentTarget.value)} autocapitalize="off" spellcheck={false} />
+              <div class="hint">若在 Nextcloud 登入頁輸入的是 e-mail 或 LDAP 帳號（而非使用者名稱），請填入同樣的內容，否則授權後會無法存取。</div>
             </label>
           </>
         )}

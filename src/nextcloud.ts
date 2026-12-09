@@ -3,7 +3,8 @@
 // logged-in user; there is no OAuth, app password or account management.
 import { HttpError, NetworkError, rawRequest } from './lib/api'
 import { emit } from './lib/bus'
-import { getAccounts, patchAccount, purgeAccount, putAccount } from './lib/db'
+import { getAccounts, patchAccount, putAccount } from './lib/db'
+import { removeAccount } from './lib/sync'
 import type { Account } from './lib/types'
 
 export interface NcConfig {
@@ -71,7 +72,7 @@ export async function bootstrapSession(cfg: NcConfig): Promise<SessionState> {
     throw e
   }
   const id = `${user.id}@${server.replace(/^https?:\/\//, '')}`
-  for (const a of accounts) if (a.id !== id) await purgeAccount(a.id)
+  for (const a of accounts) if (a.id !== id) await removeAccount(a.id)
   const fields = {
     server,
     userId: user.id,

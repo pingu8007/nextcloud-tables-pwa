@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { effectivePermissions } from '../src/lib/api'
 
 const ro = { read: true, create: false, update: false, delete: false, manage: false }
-const acc = 'alice@cloud.example.com'
+const acc = 'alice'
 
 describe('effectivePermissions', () => {
   it('ignores share permissions on unshared elements (Tables reports read-only for the owner)', () => {
@@ -19,6 +19,6 @@ describe('effectivePermissions', () => {
       .toEqual({ read: true, create: true, update: true, delete: true, manage: true })
   })
   it('handles user ids that contain @', () => {
-    expect(effectivePermissions('a@b.c@cloud.example.com', { isShared: true, ownership: 'a@b.c', onSharePermissions: ro })).toBeNull()
+    expect(effectivePermissions('a@b.c', { isShared: true, ownership: 'a@b.c', onSharePermissions: ro })).toBeNull()
   })
 })

@@ -29,7 +29,11 @@ async function cacheShell(cache: Cache, res: Response) {
 self.addEventListener('install', (event) => {
   event.waitUntil((async () => {
     const cache = await caches.open(CACHE)
-    await cache.addAll([...__PRECACHE__.map(assetUrl), ...(WORKER ? [WORKER] : [])])
+    // cache: 'reload' bypasses the browser's HTTP cache: hosts such as GitHub Pages let it
+    // keep index.html for minutes, and an old index.html would point at files the deploy
+    // just removed
+    const urls = [...__PRECACHE__.map(assetUrl), ...(WORKER ? [WORKER] : [])]
+    await cache.addAll(urls.map((u) => new Request(u, { cache: 'reload' })))
     if (NC) {
       try { await cacheShell(cache, await fetch(SHELL, { credentials: 'same-origin', cache: 'no-store' })) } catch { /* offline: cached on next visit */ }
     }

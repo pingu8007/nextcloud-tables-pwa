@@ -1,10 +1,10 @@
 // Sync engine: refresh the navigation and download rows of selected tables/views.
 // Edits are not queued: they go to the server directly (edit.ts) and need a connection.
 // Runs in windows and in the service worker; one sync per account at a time (Web Locks).
-import { HttpError, NetworkError, isAuthError, rawRequest, tableToNode, toStoredRow, viewToNode, type ApiRow, type ApiTable, type ApiView } from './api'
+import { HttpError, NetworkError, isAuthError, ownUserIdFromTables, rawRequest, tableToNode, toStoredRow, viewToNode, type ApiRow, type ApiTable, type ApiView } from './api'
 import { clientFor, markAuthError } from './auth'
 import { emit } from './bus'
-import { getAccount, getAccounts, getColumns, getNode, getNodes, nodeKey, patchAccount, reqP, tx } from './db'
+import { getAccount, getAccounts, getColumns, getNode, getNodes, nodeKey, patchAccount, purgeAccount, reqP, tx } from './db'
 import type { Account, NodeColumns, NodeMeta, StoredRow, ViewMembership } from './types'
 
 const PAGE = 500
@@ -90,53 +90,73 @@ export function describeError(e: unknown): string {
 
 export async function refreshNav(acc: Account) {
   const api = clientFor(acc)
-  let tables: ApiTable[]
+  let tables: ApiTable[] = []
   let views: ApiView[] = []
   let viaOcs = false
+  let ocsBlocked = false
 
-  const lastTry = acc.ocsCheckedAt ?? 0
-  if (acc.ocsAvailable !== false || Date.now() - lastTry > OCS_RETRY_MS) {
+  if (acc.ocsAvailable !== false || Date.now() - (acc.ocsCheckedAt ?? 0) > OCS_RETRY_MS) {
     const r = await api.ocsInit()
-    await patchAccount(acc.id, { ocsAvailable: !!r, ocsCheckedAt: Date.now() })
-    if (r) { tables = r.tables; views = r.views; viaOcs = true }
+    if (r.status === 'ok') {
+      tables = r.tables; views = r.views; viaOcs = true
+      await patchAccount(acc.id, { ocsAvailable: true, ocsCheckedAt: Date.now() })
+    } else if (r.status === 'unavailable') {
+      ocsBlocked = true
+    } // 'transient': keep the current flag, use API v1 this time
   }
-  if (!viaOcs) tables = await api.listTables()
+  if (!viaOcs) {
+    tables = await api.listTables()
+    // API v1 answered, so the server is reachable and OCS really is unavailable
+    // (no CORS, or not offered); a failure while offline does not get this far
+    if (ocsBlocked) await patchAccount(acc.id, { ocsAvailable: false, ocsCheckedAt: Date.now() })
+  }
+  // app password: the login name may differ from the user id; learn it when possible
+  if (acc.authType === 'apppassword') {
+    const uid = ownUserIdFromTables(tables)
+    if (uid && uid !== acc.userId) {
+      await patchAccount(acc.id, { userId: uid })
+      acc.userId = uid
+    }
+  }
 
-  const prev = new Map((await getNodes(acc.id)).map((n) => [n.key, n]))
-  const next: NodeMeta[] = []
-  for (const t of tables!) {
-    next.push(tableToNode(acc.id, t, prev.get(nodeKey(acc.id, 'table', t.id))))
-    for (const v of t.views ?? []) next.push(viewToNode(acc.id, v, prev.get(nodeKey(acc.id, 'view', v.id))))
-  }
-  for (const v of views) {
-    const k = nodeKey(acc.id, 'view', v.id)
-    if (!next.some((n) => n.key === k)) next.push(viewToNode(acc.id, v, prev.get(k)))
-  }
-  const nextKeys = new Set(next.map((n) => n.key))
-  const removed = [...prev.values()].filter((n) => !nextKeys.has(n.key))
-
-  await tx(['nodes', 'columns', 'members', 'rows'], 'readwrite', async (t) => {
-    for (const n of next) t.objectStore('nodes').put(n)
-    for (const n of removed) {
+  const affectedTables = new Set<number>()
+  // read and write the node list in one transaction, so a pin set meanwhile in another
+  // tab (NodeMeta.offline) is not overwritten with an older copy
+  await tx(['nodes', 'columns', 'members'], 'readwrite', async (t) => {
+    const store = t.objectStore('nodes')
+    const prevList = await reqP(store.index('acc').getAll(acc.id) as IDBRequest<NodeMeta[]>)
+    const prev = new Map(prevList.map((n) => [n.key, n]))
+    const next: NodeMeta[] = []
+    for (const tb of tables) {
+      next.push(tableToNode(acc.id, acc.userId, tb, prev.get(nodeKey(acc.id, 'table', tb.id))))
+      for (const v of tb.views ?? []) next.push(viewToNode(acc.id, acc.userId, v, prev.get(nodeKey(acc.id, 'view', v.id))))
+    }
+    for (const v of views) {
+      const k = nodeKey(acc.id, 'view', v.id)
+      if (!next.some((n) => n.key === k)) next.push(viewToNode(acc.id, acc.userId, v, prev.get(k)))
+    }
+    const nextKeys = new Set(next.map((n) => n.key))
+    for (const n of next) store.put(n)
+    for (const n of prevList) {
+      if (nextKeys.has(n.key)) continue
       // Without OCS, views shared directly with the user are not listed by API v1;
       // keep such views if we had them, they are still reachable by id.
       if (n.type === 'view' && !viaOcs && !nextKeys.has(nodeKey(acc.id, 'table', n.tableId))) continue
-      t.objectStore('nodes').delete(n.key)
+      store.delete(n.key)
       t.objectStore('columns').delete(n.key)
       t.objectStore('members').delete(n.key)
-      if (n.type === 'table') {
-        const range = IDBKeyRange.bound(`${acc.id}|${n.tableId}|`, `${acc.id}|${n.tableId}|￿`)
-        t.objectStore('rows').delete(range)
-      }
+      affectedTables.add(n.tableId)
     }
   })
+  // rows still needed by remaining views are kept (we hold the sync lock here)
+  for (const tableId of affectedTables) await gcTable(acc.id, tableId)
   emit({ type: 'nodes', acc: acc.id })
 }
 
 /** Add a view by id (for views shared directly with the user when OCS is unavailable). */
 export async function addViewById(acc: Account, viewId: number) {
   const v = await clientFor(acc).getView(viewId)
-  const node = viewToNode(acc.id, v, await getNode(nodeKey(acc.id, 'view', v.id)))
+  const node = viewToNode(acc.id, acc.userId, v, await getNode(nodeKey(acc.id, 'view', v.id)))
   await tx('nodes', 'readwrite', (t) => reqP(t.objectStore('nodes').put(node)))
   emit({ type: 'nodes', acc: acc.id })
   return node
@@ -149,6 +169,8 @@ export async function pullNode(acc: Account, node: NodeMeta) {
   emit({ type: 'sync', acc: acc.id, running: true, progress: node.title })
   try {
     const columns = node.type === 'table' ? await api.tableColumns(node.id) : await api.viewColumns(node.id)
+    // a view's rows carry only its columns; other cached cells of the row are kept
+    const viewColumnIds = node.type === 'view' ? new Set(columns.map((c) => c.id)) : null
     const seen: number[] = []
     // Pages overlap by one row (rows come ordered by id). If a page does not start with
     // the previous page's last row, rows moved between requests (e.g. deleted on the
@@ -163,18 +185,24 @@ export async function pullNode(acc: Account, node: NodeMeta) {
         if (page.length === 0 || page[0].id !== seen[seen.length - 1]) complete = false
         else fresh = page.slice(1)
       }
-      await writeRows(acc.id, fresh, node.type === 'view')
+      await writeRows(acc.id, fresh, viewColumnIds)
       for (const r of fresh) seen.push(r.id)
       emit({ type: 'sync', acc: acc.id, running: true, progress: `${node.title} ${seen.length}` })
       if (page.length < PAGE) break
     }
+    // a row seen twice when pages shifted (e.g. a view sorted by a column that changed)
+    const unique = [...new Set(seen)]
     await tx(['columns', 'members', 'nodes', 'rows'], 'readwrite', async (t) => {
       t.objectStore('columns').put({ key: node.key, columns } satisfies NodeColumns)
       if (node.type === 'view') {
-        t.objectStore('members').put({ key: node.key, rowIds: seen } satisfies ViewMembership)
+        // pages shifted: rows may have been skipped, so keep the ones we had as well
+        const prevIds = complete ? [] :
+          (await reqP(t.objectStore('members').get(node.key) as IDBRequest<ViewMembership | undefined>))?.rowIds ?? []
+        const ids = complete ? unique : [...new Set([...unique, ...prevIds])]
+        t.objectStore('members').put({ key: node.key, rowIds: ids } satisfies ViewMembership)
       } else if (complete) {
         // rows deleted on the server
-        const keep = new Set(seen)
+        const keep = new Set(unique)
         const store = t.objectStore('rows')
         const ids = await reqP(store.index('table').getAllKeys([acc.id, node.id]))
         for (const k of ids) {
@@ -185,22 +213,22 @@ export async function pullNode(acc: Account, node: NodeMeta) {
       const cur = await reqP(t.objectStore('nodes').get(node.key) as IDBRequest<NodeMeta | undefined>)
       if (cur) {
         cur.lastSyncedAt = Date.now()
-        cur.rowsCount = seen.length
+        cur.rowsCount = unique.length
         delete cur.syncError
         t.objectStore('nodes').put(cur)
       }
     })
-    if (node.type === 'view') await gcTable(acc.id, node.tableId)
+    if (node.type === 'view' && complete) await gcTable(acc.id, node.tableId)
     emit({ type: 'rows', acc: acc.id, tableId: node.tableId })
     emit({ type: 'nodes', acc: acc.id })
   } catch (e) {
     if (e instanceof HttpError && (e.status === 403 || e.status === 404)) {
-      const cur = await getNode(node.key)
-      if (cur) {
-        cur.syncError = describeError(e)
-        await tx('nodes', 'readwrite', (t) => reqP(t.objectStore('nodes').put(cur)))
-        emit({ type: 'nodes', acc: acc.id })
-      }
+      const syncError = describeError(e)
+      await tx('nodes', 'readwrite', async (t) => {
+        const cur = await reqP(t.objectStore('nodes').get(node.key) as IDBRequest<NodeMeta | undefined>)
+        if (cur) { cur.syncError = syncError; t.objectStore('nodes').put(cur) }
+      })
+      emit({ type: 'nodes', acc: acc.id })
       return
     }
     throw e
@@ -208,23 +236,31 @@ export async function pullNode(acc: Account, node: NodeMeta) {
 }
 
 /**
- * Store server rows. View rows carry only the view's columns: keep the other cells
- * already cached (from the table), so the table screen does not lose them. They may be
- * older than the view's cells until the table itself is pulled again.
+ * Store server rows. With `partialColumns` (a view's columns), the row carries only those:
+ * keep the other cells already cached (from the table) so the table screen does not lose
+ * them; they may be older until the table itself is pulled again. A column of the set that
+ * is missing from the row was cleared (Tables omits empty user/group cells) and is dropped.
  */
-async function writeRows(acc: string, page: ApiRow[], merge: boolean) {
+async function writeRows(acc: string, page: ApiRow[], partialColumns: Set<number> | null) {
   if (page.length === 0) return
   await tx('rows', 'readwrite', async (t) => {
     const store = t.objectStore('rows')
     for (const r of page) {
       const row = toStoredRow(acc, r)
-      if (merge) {
+      if (partialColumns) {
         const prev = await reqP(store.get(row.k) as IDBRequest<StoredRow | undefined>)
-        if (prev) row.cells = { ...prev.cells, ...row.cells }
+        if (prev) row.cells = mergeCells(prev.cells, row.cells, partialColumns)
       }
       store.put(row)
     }
   })
+}
+
+/** Cells of `fresh` for the columns in `answered`; other columns from `prev`. */
+export function mergeCells(prev: StoredRow['cells'], fresh: StoredRow['cells'], answered: Set<number>): StoredRow['cells'] {
+  const out: StoredRow['cells'] = {}
+  for (const [k, v] of Object.entries(prev)) if (!answered.has(Number(k))) out[Number(k)] = v
+  return Object.assign(out, fresh)
 }
 
 /** Drop rows of a table that no cached node references any more. Call under the sync lock. */
@@ -253,12 +289,21 @@ export async function gcTable(acc: string, tableId: number) {
  */
 export async function evictNode(node: NodeMeta) {
   await withSyncLock(node.acc, true, async () => {
-    await tx(['columns', 'members'], 'readwrite', (t) => {
+    await tx(['columns', 'members', 'nodes'], 'readwrite', async (t) => {
       t.objectStore('columns').delete(node.key)
       t.objectStore('members').delete(node.key)
+      // not cached any more: the next open downloads it again
+      const cur = await reqP(t.objectStore('nodes').get(node.key) as IDBRequest<NodeMeta | undefined>)
+      if (cur) { delete cur.lastSyncedAt; t.objectStore('nodes').put(cur) }
     })
     // keeps rows that other cached views of the table still reference
     await gcTable(node.acc, node.tableId)
   })
   emit({ type: 'rows', acc: node.acc, tableId: node.tableId })
+}
+
+/** Remove an account and its cache; waits for a running sync so it cannot write the data back. */
+export async function removeAccount(accId: string) {
+  await withSyncLock(accId, true, () => purgeAccount(accId))
+  emit({ type: 'accounts' })
 }

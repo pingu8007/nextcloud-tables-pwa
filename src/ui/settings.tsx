@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'preact/hooks'
-import { emit } from '../lib/bus'
-import { getNodes, purgeAccount, storageEstimate } from '../lib/db'
-import { addViewById, describeError, evictNode, syncAll } from '../lib/sync'
+import { getNodes, storageEstimate } from '../lib/db'
+import { addViewById, describeError, evictNode, removeAccount, syncAll } from '../lib/sync'
 import type { Account } from '../lib/types'
 import { Modal } from './modal'
 import { isNextcloudBuild } from '../nextcloud'
@@ -74,7 +73,7 @@ export function Settings({ accounts, onClose, onRelogin, updateReady, onUpdate }
             </div>
             {a.authError && <button class="btn" onClick={() => onRelogin(a)}>重新登入</button>}
             {!isNextcloudBuild && (confirmRemove === a.id
-              ? <button class="btn danger" onClick={async () => { await purgeAccount(a.id); emit({ type: 'accounts' }); setConfirmRemove(null); refreshUsage() }}>確認移除</button>
+              ? <button class="btn danger" onClick={async () => { await removeAccount(a.id); setConfirmRemove(null); refreshUsage() }}>確認移除</button>
               : <button class="btn danger" onClick={() => setConfirmRemove(a.id)}>移除</button>)}
           </li>
         ))}

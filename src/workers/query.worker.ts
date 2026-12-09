@@ -97,6 +97,8 @@ self.addEventListener('message', async (ev: MessageEvent<WorkerRequest>) => {
         // a later open/reload/close started while we were loading: its answer counts
         if (my !== generation) return fail('superseded')
         if (!s) { state = null; return fail('not found') }
+        // a search/filter sent while loading changed wanted.query: use the latest one
+        s.query = wanted!.query
         compute(s)
         state = s
         post(summary(s, m.reqId))

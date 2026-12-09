@@ -116,13 +116,16 @@ export class TablesClient {
   private async req<T>(path: string, opts: RequestOpts = {}, headers?: Record<string, string>): Promise<T> {
     const session = this.acc.authType === 'session'
     const s = session ? '' : await this.secret(this.acc)
+    // Basic auth with an app token must use the token's login name (Session::validateTokenLoginName),
+    // which can differ from the user id (login by e-mail, LDAP attribute)
+    const name = this.acc.loginName || this.acc.userId
     try {
-      return await rawRequest(this.acc.server, this.acc.userId, s, path, opts, headers, session) as T
+      return await rawRequest(this.acc.server, name, s, path, opts, headers, session) as T
     } catch (e) {
       if (isAuthError(e) && this.acc.authType === 'oauth') {
         // access token may have been revoked/expired early; refresh once
         const s2 = await this.secret(this.acc, true)
-        return await rawRequest(this.acc.server, this.acc.userId, s2, path, opts, headers) as T
+        return await rawRequest(this.acc.server, name, s2, path, opts, headers) as T
       }
       throw e
     }
@@ -160,16 +163,22 @@ export class TablesClient {
   }
 
   /**
-   * Tables API v2 index (tables + views shared directly with the user). Only works when the
-   * reverse proxy adds CORS headers for /ocs/v2.php/apps/tables/. Returns null otherwise.
+   * Tables API v2 index (tables + views shared directly with the user). Cross-origin it only
+   * works when the reverse proxy adds CORS headers for /ocs/v2.php/apps/tables/.
+   * - 'unavailable': blocked (network/CORS) or answered 403/404/405. A blocked request looks
+   *   the same as being offline; the caller decides after trying API v1.
+   * - 'transient': throttled or a server error; try again next time.
    */
-  async ocsInit(): Promise<{ tables: ApiTable[]; views: ApiView[] } | null> {
+  async ocsInit(): Promise<{ status: 'ok'; tables: ApiTable[]; views: ApiView[] } | { status: 'unavailable' | 'transient' }> {
     try {
       const r = await this.req<{ ocs: { data: { tables: ApiTable[]; views: ApiView[] } } }>(
         '/ocs/v2.php/apps/tables/api/2/init?format=json', { timeoutMs: 15000 }, { 'OCS-APIRequest': 'true' })
-      return r.ocs.data
+      return { status: 'ok', ...r.ocs.data }
     } catch (e) {
-      if (e instanceof NetworkError || (e instanceof HttpError && e.status !== 401)) return null
+      if (e instanceof NetworkError) return { status: 'unavailable' }
+      if (e instanceof HttpError && e.status !== 401) {
+        return e.status === 429 || e.status >= 500 ? { status: 'transient' } : { status: 'unavailable' }
+      }
       throw e
     }
   }
@@ -234,8 +243,7 @@ const ALL: Permissions = { read: true, create: true, update: true, delete: true,
  * anyone with manage rights, may do everything. Tables reports read-only
  * onSharePermissions even for the owner's unshared tables. null = everything.
  */
-export function effectivePermissions(acc: string, el: { isShared: boolean; ownership: string; onSharePermissions: ApiPermissions | null }): Permissions | null {
-  const userId = acc.slice(0, acc.lastIndexOf('@'))
+export function effectivePermissions(userId: string, el: { isShared: boolean; ownership: string; onSharePermissions: ApiPermissions | null }): Permissions | null {
   if (!el.isShared || el.ownership === userId) return null
   const p = el.onSharePermissions
   if (!p) return null
@@ -258,7 +266,7 @@ export function toStoredRow(acc: string, r: ApiRow): StoredRow {
   }
 }
 
-export function tableToNode(acc: string, t: ApiTable, prev?: NodeMeta): NodeMeta {
+export function tableToNode(acc: string, userId: string, t: ApiTable, prev?: NodeMeta): NodeMeta {
   return {
     key: nodeKey(acc, 'table', t.id),
     acc,
@@ -273,7 +281,7 @@ export function tableToNode(acc: string, t: ApiTable, prev?: NodeMeta): NodeMeta
     isShared: t.isShared,
     archived: !!t.archived,
     favorite: !!t.favorite,
-    permissions: effectivePermissions(acc, t),
+    permissions: effectivePermissions(userId, t),
     rowsCount: t.rowsCount ?? 0,
     columnOrder: t.columnOrder,
     sort: t.sort ?? [],
@@ -284,7 +292,7 @@ export function tableToNode(acc: string, t: ApiTable, prev?: NodeMeta): NodeMeta
   }
 }
 
-export function viewToNode(acc: string, v: ApiView, prev?: NodeMeta): NodeMeta {
+export function viewToNode(acc: string, userId: string, v: ApiView, prev?: NodeMeta): NodeMeta {
   return {
     key: nodeKey(acc, 'view', v.id),
     acc,
@@ -299,7 +307,7 @@ export function viewToNode(acc: string, v: ApiView, prev?: NodeMeta): NodeMeta {
     isShared: v.isShared,
     archived: false,
     favorite: !!v.favorite,
-    permissions: effectivePermissions(acc, v),
+    permissions: effectivePermissions(userId, v),
     rowsCount: v.rowsCount ?? 0,
     filter: (v.filter ?? []) as NodeMeta['filter'],
     sort: v.sort ?? [],
@@ -310,4 +318,12 @@ export function viewToNode(acc: string, v: ApiView, prev?: NodeMeta): NodeMeta {
     lastOpenedAt: prev?.lastOpenedAt,
     syncError: prev?.syncError,
   }
+}
+
+/**
+ * The user id of an app-password account, when it can be learned without OCS: tables
+ * the user owns and has not shared carry the owner's user id. null if there is none.
+ */
+export function ownUserIdFromTables(tables: ApiTable[]): string | null {
+  return tables.find((t) => !t.isShared)?.ownership ?? null
 }

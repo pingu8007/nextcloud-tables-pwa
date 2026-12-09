@@ -1,6 +1,6 @@
 // Account login (OAuth2 authorization code / app password) and token refresh.
 // Usable from window and service worker (no DOM access).
-import { HttpError, NetworkError, normalizeServer, rawRequest, TablesClient, type SecretProvider } from './api'
+import { HttpError, NetworkError, normalizeServer, ownUserIdFromTables, rawRequest, TablesClient, type ApiTable, type SecretProvider } from './api'
 import { getAccount, getMeta, patchAccount, putAccount, setMeta } from './db'
 import type { Account } from './types'
 import { emit } from './bus'
@@ -11,14 +11,18 @@ const accountId = (userId: string, server: string) => `${userId}@${server.replac
 
 export async function loginWithAppPassword(serverInput: string, user: string, password: string): Promise<Account> {
   const server = normalizeServer(serverInput)
-  const userId = user.trim()
+  const loginName = user.trim()
   // validate: the Tables v1 index is the cheapest authenticated CORS-enabled call
-  await rawRequest(server, userId, password, '/index.php/apps/tables/api/1/tables', { timeoutMs: 20000 })
+  const tables = await rawRequest(server, loginName, password, '/index.php/apps/tables/api/1/tables', { timeoutMs: 20000 }) as ApiTable[]
+  // The login name may differ from the user id (e-mail, LDAP). Without OCS the id can
+  // only be learned from an unshared table of the user; refreshNav keeps looking.
+  const userId = ownUserIdFromTables(tables) ?? loginName
   const acc: Account = {
-    id: accountId(userId, server),
+    id: accountId(loginName, server),
     server,
     userId,
-    displayName: userId,
+    loginName,
+    displayName: loginName,
     authType: 'apppassword',
     secret: password,
     createdAt: Date.now(),
@@ -37,6 +41,8 @@ interface PendingOAuth {
   server: string
   clientId: string
   clientSecret: string
+  /** login name typed at the Nextcloud login, if it differs from the user id */
+  loginName?: string
   createdAt: number
 }
 
@@ -49,13 +55,14 @@ function randomState(): string {
 }
 
 /** Returns the authorize URL the window should navigate to. */
-export async function beginOAuth(serverInput: string, clientId: string, clientSecret: string): Promise<string> {
+export async function beginOAuth(serverInput: string, clientId: string, clientSecret: string, loginName = ''): Promise<string> {
   const server = normalizeServer(serverInput)
   const pending: PendingOAuth = {
     state: randomState(),
     server,
     clientId: clientId.trim(),
     clientSecret: clientSecret.trim(),
+    loginName: loginName.trim() || undefined,
     createdAt: Date.now(),
   }
   await setMeta(PENDING_KEY, pending)
@@ -116,6 +123,8 @@ export async function completeOAuth(search: string): Promise<Account | null> {
     id: accountId(t.user_id, pending.server),
     server: pending.server,
     userId: t.user_id,
+    // the token only works for Basic auth with the login name used when authorizing
+    loginName: pending.loginName,
     displayName: t.user_id,
     authType: 'oauth',
     secret: t.access_token,

@@ -8,7 +8,7 @@ import { HttpError, toStoredRow, type ApiRow } from './api'
 import { clientFor } from './auth'
 import { emit } from './bus'
 import { getNodes, reqP, rowKey, tx } from './db'
-import { assertSessionUser } from './sync'
+import { assertSessionUser, mergeCells } from './sync'
 import type { Account, CellValue, Column, NodeMeta, StoredRow, ViewMembership } from './types'
 import { toApiValue } from './values'
 
@@ -24,13 +24,17 @@ function apiData(columns: Column[], cells: Record<number, CellValue>) {
 
 const viewIdOf = (node: NodeMeta) => (node.type === 'view' ? node.id : undefined)
 
-/** Store the server's row; a view's answer may carry only the view's columns. */
-async function storeRow(acc: string, r: ApiRow, addToView?: string): Promise<StoredRow> {
+/**
+ * Store the server's row. A view's answer may carry only the view's columns: cells of
+ * other columns are kept, cells of `columns` missing from the answer were cleared.
+ */
+async function storeRow(acc: string, r: ApiRow, columns: Column[], addToView?: string): Promise<StoredRow> {
   const fresh = toStoredRow(acc, r)
+  const answered = new Set(columns.map((c) => c.id))
   return tx(['rows', 'members'], 'readwrite', async (t) => {
     const rows = t.objectStore('rows')
     const prev = await reqP(rows.get(fresh.k) as IDBRequest<StoredRow | undefined>)
-    if (prev) fresh.cells = { ...prev.cells, ...fresh.cells }
+    if (prev) fresh.cells = mergeCells(prev.cells, fresh.cells, answered)
     rows.put(fresh)
     if (addToView) {
       const m = await reqP(t.objectStore('members').get(addToView) as IDBRequest<ViewMembership | undefined>)
@@ -50,7 +54,7 @@ export async function createRow(acc: Account, node: NodeMeta, columns: Column[],
   const api = clientFor(acc)
   const data = apiData(columns, cells)
   const r = node.type === 'view' ? await api.createRowInView(node.id, data) : await api.createRowInTable(node.tableId, data)
-  const row = await storeRow(acc.id, r, node.type === 'view' ? node.key : undefined)
+  const row = await storeRow(acc.id, r, columns, node.type === 'view' ? node.key : undefined)
   emit({ type: 'rows', acc: acc.id, tableId: node.tableId })
   return row
 }
@@ -58,7 +62,7 @@ export async function createRow(acc: Account, node: NodeMeta, columns: Column[],
 export async function updateRow(acc: Account, node: NodeMeta, columns: Column[], rowId: number, changed: Record<number, CellValue>): Promise<StoredRow> {
   await before(acc)
   const r = await clientFor(acc).updateRow(rowId, apiData(columns, changed), viewIdOf(node))
-  const row = await storeRow(acc.id, r)
+  const row = await storeRow(acc.id, r, columns)
   emit({ type: 'rows', acc: acc.id, tableId: node.tableId })
   return row
 }

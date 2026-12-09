@@ -49,7 +49,18 @@ export function TableScreen({ acc, node, sync, online }: { acc: Account; node: N
 
   const ctx = { userId: acc.userId, displayName: acc.displayName }
 
-  // open node: restore saved query, mark opened, pull if never synced
+  const [loadError, setLoadError] = useState('')
+  const reloadTimer = useRef<ReturnType<typeof setTimeout>>()
+  const scheduleReload = () => {
+    clearTimeout(reloadTimer.current)
+    reloadTimer.current = setTimeout(async () => {
+      const r = await queryClient.send({ type: 'reload' })
+      if (r.type === 'result' && r.key === node.key) apply(r)
+    }, 250)
+  }
+
+  // open node: restore saved query, mark opened, pull if never synced.
+  // (The component is keyed by node, so this runs once per opened table/view.)
   useEffect(() => {
     let alive = true
     setCurrentNode(node.key)
@@ -65,6 +76,7 @@ export function TableScreen({ acc, node, sync, online }: { acc: Account; node: N
       const r = await queryClient.send({ type: 'open', key: node.key, query: saved, ctx })
       if (!alive) return
       if (r.type === 'result' && r.key === node.key) apply(r)
+      else if (r.type === 'error' && r.message !== 'superseded' && r.message !== 'closed') setLoadError(r.message)
       await tx('nodes', 'readwrite', async (t) => {
         const cur = await reqP(t.objectStore('nodes').get(node.key) as IDBRequest<NodeMeta | undefined>)
         if (cur) { cur.lastOpenedAt = Date.now(); t.objectStore('nodes').put(cur) }
@@ -74,7 +86,13 @@ export function TableScreen({ acc, node, sync, online }: { acc: Account; node: N
         syncAccount(acc.id, { pull: [node.key], wait: true }).catch(() => {})
       }
     })()
-    return () => { alive = false; setCurrentNode(null); queryClient.post({ type: 'close' }) }
+    return () => {
+      alive = false
+      // a reload scheduled for this table must not run after another one was opened
+      clearTimeout(reloadTimer.current)
+      setCurrentNode(null)
+      queryClient.post({ type: 'close' })
+    }
   }, [node.key])
 
   const apply = (r: Result) => {
@@ -84,18 +102,18 @@ export function TableScreen({ acc, node, sync, online }: { acc: Account; node: N
     setGen((g) => g + 1)
   }
 
-  // reload when data for this table changes (debounced)
-  const reloadTimer = useRef<ReturnType<typeof setTimeout>>()
+  // reload when rows of this table change (debounced). Changes to other tables, or to the
+  // navigation list, do not reload the open table.
   useBus((e) => {
-    if ((e.type === 'rows' && e.acc === node.acc && e.tableId === node.tableId) ||
-      (e.type === 'nodes' && e.acc === node.acc)) {
-      clearTimeout(reloadTimer.current)
-      reloadTimer.current = setTimeout(async () => {
-        const r = await queryClient.send({ type: 'reload' })
-        if (r.type === 'result' && r.key === node.key) apply(r)
-      }, 250)
-    }
+    if (e.type === 'rows' && e.acc === node.acc && e.tableId === node.tableId) scheduleReload()
   }, [node.key])
+  // ...but this node's own settings (view sort/filter, column order) do
+  const metaSig = JSON.stringify([node.sort, node.filter, node.columnSettings, node.columnOrder, node.columnIds])
+  const firstSig = useRef(true)
+  useEffect(() => {
+    if (firstSig.current) { firstSig.current = false; return }
+    scheduleReload()
+  }, [metaSig])
 
   const updateQuery = async (q: LocalQuery) => {
     setQuery(q)
@@ -274,7 +292,13 @@ export function TableScreen({ acc, node, sync, online }: { acc: Account; node: N
         {sync?.running && sync.progress && <span>同步中：{sync.progress}</span>}
         {sync?.error && !sync.running && <span class="err">{sync.error}</span>}
       </div>
-      {noData ? (
+      {loadError ? (
+        <div class="empty" role="alert">
+          <Icon name="alert" size={64} />
+          <h2>無法開啟</h2>
+          <p>{loadError}</p>
+        </div>
+      ) : noData ? (
         <div class="empty">
           <Icon name="cloud-off" size={64} />
           <h2>{online ? '正在下載資料…' : '此表格尚未下載'}</h2>

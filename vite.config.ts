@@ -84,7 +84,12 @@ export default defineConfig(({ mode }) => ({
     ...(mode === 'nextcloud' ? { outDir: 'nextcloud-app/static', emptyOutDir: true } : {}),
     assetsInlineLimit: 0,
   },
-  worker: { format: 'es' },
+  worker: {
+    format: 'es',
+    // Nextcloud app: a fixed name, served by the worker route; an old hashed file left
+    // behind by unpacking a new version over an old one cannot be picked by mistake
+    ...(mode === 'nextcloud' ? { rollupOptions: { output: { entryFileNames: 'assets/query.worker.js' } } } : {}),
+  },
   plugins: [
     // Nextcloud sends its own CSP header (with nonces); no meta policy there
     ...(mode === 'nextcloud' ? [] : [csp(mode === 'demo')]),

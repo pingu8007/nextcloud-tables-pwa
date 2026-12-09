@@ -6,7 +6,24 @@ import { bootstrapSession, isNextcloudBuild, ncConfig, setSessionState } from '.
 import { fullSync } from './ui/scheduler'
 
 const nc = isNextcloudBuild ? ncConfig() : null
-const start = () => render(<App />, document.getElementById('app')!)
+/**
+ * GitHub Pages cannot send frame-ancestors / X-Frame-Options, so the PWA refuses to run
+ * inside another site's frame (clickjacking of edit/delete). The Nextcloud app build gets
+ * frame-ancestors from Nextcloud's CSP; the demo has to run in a frame.
+ */
+function framed(): boolean {
+  if (nc || import.meta.env.VITE_DEMO) return false
+  try { return window.top !== window.self } catch { return true }
+}
+
+const start = () => {
+  const root = document.getElementById('app')!
+  if (framed()) {
+    root.textContent = '基於安全考量，此應用程式不能在其他網頁的框架中開啟。'
+    return
+  }
+  render(<App />, root)
+}
 if (import.meta.env.VITE_DEMO) import('./demo').then((d) => d.setupDemo()).finally(start)
 else start()
 

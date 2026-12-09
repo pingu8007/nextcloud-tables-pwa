@@ -29,7 +29,7 @@ export function createState() {
     })
   }
   return {
-    users: { alice: 'app-pass-1' },
+    users: { alice: 'app-pass-1', 'alice@example.com': 'app-pass-1' }, // login names; both are uid alice
     tokens: {}, // oauth access tokens → user
     codes: {},
     refresh: {},

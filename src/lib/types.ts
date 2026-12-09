@@ -6,7 +6,14 @@ export type AuthType = 'oauth' | 'apppassword' | 'session'
 export interface Account {
   id: string // `${userId}@${normalizedServer}`
   server: string // base URL without trailing slash, e.g. https://cloud.example.com
+  /** Nextcloud user id (uid): owner checks, @me filters */
   userId: string
+  /**
+   * Name for HTTP Basic auth. An app token only works with the login name it was created
+   * with, which differs from the uid when logging in by e-mail or an LDAP attribute.
+   * Defaults to userId.
+   */
+  loginName?: string
   displayName: string
   authType: AuthType
   /** app password, or OAuth access token; empty for 'session' (Nextcloud app build) */

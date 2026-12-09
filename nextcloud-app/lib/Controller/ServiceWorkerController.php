@@ -55,12 +55,18 @@ class ServiceWorkerController extends Controller {
 		return $response;
 	}
 
-	/** The built query worker (static/assets/query.worker-<hash>.js), served inside the SW scope. */
+	/** The built query worker (static/assets/query.worker.js), served inside the SW scope. */
 	#[PublicPage]
 	#[NoCSRFRequired]
 	public function worker(): DataDisplayResponse {
-		$files = glob(__DIR__ . '/../../static/assets/query.worker-*.js') ?: [];
-		$js = count($files) === 1 ? @file_get_contents($files[0]) : false;
+		$file = __DIR__ . '/../../static/assets/query.worker.js';
+		if (!is_file($file)) {
+			// builds before the fixed name: take the newest hashed file
+			$files = glob(__DIR__ . '/../../static/assets/query.worker-*.js') ?: [];
+			usort($files, static fn (string $a, string $b): int => filemtime($b) <=> filemtime($a));
+			$file = $files[0] ?? null;
+		}
+		$js = $file !== null ? @file_get_contents($file) : false;
 		if ($js === false) {
 			return new DataDisplayResponse('/* client build missing */', Http::STATUS_NOT_FOUND,
 				['Content-Type' => 'text/javascript; charset=utf-8']);

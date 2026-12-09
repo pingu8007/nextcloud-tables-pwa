@@ -19,8 +19,7 @@ function useSessionState() {
 }
 
 /** Nextcloud app build: shown until the logged-in user is known. */
-function NcWelcome() {
-  const state = useSessionState()
+function NcWelcome({ state }: { state: ReturnType<typeof getSessionState> }) {
   return (
     <div class="empty">
       <Icon name={state === 'offline' ? 'cloud-off' : 'table'} size={64} />
@@ -77,6 +76,11 @@ export function App() {
   const authProblems = accounts?.filter((a) => a.authError).length ?? 0
 
   const select = (k: string) => { go(k); setNavOpen(false) }
+  // Nextcloud app: once the server confirmed the session is gone (401) or belongs to
+  // another user, the cached tables are hidden. Offline this cannot be known: Nextcloud
+  // exposes no session expiry ("remember me" renews it), so the cache stays visible.
+  const sessionState = useSessionState()
+  const ncLocked = isNextcloudBuild && (sessionState === 'logged-out' || !!accounts?.some((a) => a.authError))
   const relogin = (a: Account) => {
     setSettings(false)
     if (nc) { location.assign(loginUrl(nc)); return }
@@ -92,20 +96,21 @@ export function App() {
         {nc
           ? <a class="brand" href={nc.home} title="回到 Nextcloud"><Icon name="table" size={24} /><span>Tables</span></a>
           : <div class="brand"><Icon name="table" size={24} /><span>Tables</span></div>}
-        <div class="title">{node ? `${node.emoji ?? ''} ${node.title}` : ''}</div>
+        <div class="title">{node && !ncLocked ? `${node.emoji ?? ''} ${node.title}` : ''}</div>
         {!online && <span class="header-btn" title="離線中" role="img" aria-label="離線中"><Icon name="cloud-off" /></span>}
         <button class={`header-btn${anyRunning ? ' spin' : ''}`} onClick={() => setSettings(true)} aria-label="同步狀態">
           <Icon name={authProblems > 0 ? 'alert' : 'refresh'} />
         </button>
       </header>
       <div id="body">
-        {accounts && (
+        {accounts && !ncLocked && (
           <Navigation accounts={accounts} nodes={nodes} sync={sync} current={route} onSelect={select}
             onAddAccount={() => { setAddAccount({}); setNavOpen(false) }} onSettings={() => { setSettings(true); setNavOpen(false) }}
             open={navOpen} onClose={() => setNavOpen(false)} />
         )}
         <main id="app-content">
-          {accounts && accounts.length === 0 && isNextcloudBuild ? <NcWelcome /> : accounts && accounts.length === 0 ? (
+          {accounts && (ncLocked || (accounts.length === 0 && isNextcloudBuild))
+            ? <NcWelcome state={ncLocked ? 'logged-out' : sessionState} /> : accounts && accounts.length === 0 ? (
             <div class="empty">
               <Icon name="table" size={64} />
               <h2>歡迎使用 Tables 用戶端</h2>

@@ -97,7 +97,12 @@ folder (the official Docker image uses `custom_apps/`), then enable it. Enabling
 an app changes the server's app configuration; `occ app:disable tables_pwa`
 reverts it.
 
+To upgrade, delete the old app folder first so that files removed in the
+new version do not linger. This deletes only the app's own files; the
+Nextcloud database and user data are not touched.
+
 ```sh
+rm -rf /var/www/html/custom_apps/tables_pwa    # upgrade only
 tar -xzf tables_pwa-<version>.tar.gz -C /var/www/html/custom_apps/
 sudo -u www-data php occ app:enable tables_pwa
 # official Docker image:
@@ -124,6 +129,11 @@ in `custom_apps/` does not trigger an integrity warning.
   out, and a token cached for offline use can go stale.
 - Before each sync and each edit the client checks with OCS that the
   logged-in user is still the account it is working for.
+- Nextcloud does not expose when a session expires ("remember me" renews it
+  silently), so the client cannot tell in advance. Only a definite answer
+  hides the cache: when the server answers 401, or reports a different user,
+  the tables and the navigation are hidden until the user logs in again.
+  Offline the cache stays visible, since the session cannot be checked.
 
 Logging out of Nextcloud deletes the app's cached data: Nextcloud's login page
 (`/login?clear=1` after logout) deletes every IndexedDB database of the
@@ -141,6 +151,11 @@ service worker over this app's path. A bug or third-party script in any of
 those pages could read the credentials. For accounts that matter, serve the
 PWA from an origin of its own (a custom domain, or Cloudflare Pages) or use
 the Nextcloud app build, which stores no credentials.
+
+The PWA refuses to run inside a frame of another site (it shows a notice
+instead), so a page cannot overlay it to trick clicks. On Cloudflare Pages,
+`public/_headers` also sends `Content-Security-Policy: frame-ancestors
+'none'`; GitHub Pages cannot set response headers.
 
 ## Server requirements
 
@@ -160,6 +175,11 @@ These behaviours were checked against the `nextcloud/server` and
   Basic auth**. The client therefore always sends `Basic <user>:<token>`.
   App passwords and OAuth access tokens are both app tokens on the server, so
   this works for both.
+- An app token is only accepted together with the **login name** it was
+  created with (`Session::validateTokenLoginName`). The login name can differ
+  from the user id, for example when logging in with an e-mail address or
+  through LDAP. The client sends the login name in Basic auth and uses the
+  user id for ownership and `@me` filters.
 - The OAuth token endpoint (`/index.php/apps/oauth2/api/v1/token`) and the OCS
   endpoints send no CORS headers. Browsers block their responses unless a
   reverse proxy adds them.
@@ -172,6 +192,16 @@ An admin adds a client under *Administration settings → Security → OAuth 2.0
 clients*. The redirect URI must match the app's address exactly, for this
 deployment `https://pingu8007.github.io/nextcloud-tables-pwa/`. The login
 dialog shows the value to use.
+
+The OAuth login dialog has an optional *Nextcloud login name* field. Fill it
+in if you log in to Nextcloud with something other than your user id (an
+e-mail address, an LDAP name): the access token is only accepted together
+with that login name, and the token response only reports the user id.
+
+With an app password, the dialog asks for the login name. The user id is
+taken from the owner of a table that is not shared with you; if you have no
+such table, the login name is used as the user id, and `@me` filters and
+ownership may be wrong until the two match.
 
 ### Traefik (Docker labels)
 
@@ -250,7 +280,13 @@ stays open with the input intact.
 **Downloads.** Rows are downloaded in pages of 500 that overlap by one row.
 If the overlap does not match, rows moved between requests (for example,
 deleted on the server); that download then deletes nothing locally, and the
-next one does.
+next one does. For a view, rows already known to belong to it are kept until
+a complete download shows otherwise.
+
+**Shared views.** Whether OCS is reachable is only recorded as unavailable
+after a definite answer (CORS failure or a non-retryable error) while the
+Tables API itself works; rate limits and server errors are retried on the
+next sync.
 
 **View filters.** A view's own filter runs on the server and is not
 re-evaluated locally, so differences between the local and the server's SQL
