@@ -64,13 +64,14 @@ export function TableScreen({ acc, node, sync, online }: { acc: Account; node: N
       setFreeze((await getMeta<number>(`freeze:${node.key}`)) ?? 1)
       const r = await queryClient.send({ type: 'open', key: node.key, query: saved, ctx })
       if (!alive) return
-      if (r.type === 'result') apply(r)
+      if (r.type === 'result' && r.key === node.key) apply(r)
       await tx('nodes', 'readwrite', async (t) => {
         const cur = await reqP(t.objectStore('nodes').get(node.key) as IDBRequest<NodeMeta | undefined>)
         if (cur) { cur.lastOpenedAt = Date.now(); t.objectStore('nodes').put(cur) }
       })
       if (navigator.onLine && (!node.lastSyncedAt || Date.now() - node.lastSyncedAt > 60_000)) {
-        syncAccount(acc.id, { pull: [node.key] }).catch(() => {})
+        // wait for a sync already running rather than skip this download
+        syncAccount(acc.id, { pull: [node.key], wait: true }).catch(() => {})
       }
     })()
     return () => { alive = false; setCurrentNode(null); queryClient.post({ type: 'close' }) }
@@ -86,7 +87,7 @@ export function TableScreen({ acc, node, sync, online }: { acc: Account; node: N
   // reload when data for this table changes (debounced)
   const reloadTimer = useRef<ReturnType<typeof setTimeout>>()
   useBus((e) => {
-    if ((e.type === 'rows' && e.acc === node.acc && e.tableId === node.tableId) || (e.type === 'outbox' && e.acc === node.acc) ||
+    if ((e.type === 'rows' && e.acc === node.acc && e.tableId === node.tableId) ||
       (e.type === 'nodes' && e.acc === node.acc)) {
       clearTimeout(reloadTimer.current)
       reloadTimer.current = setTimeout(async () => {
@@ -206,7 +207,7 @@ export function TableScreen({ acc, node, sync, online }: { acc: Account; node: N
       if (cur) { cur.offline = offline; t.objectStore('nodes').put(cur) }
     })
     // unpinning keeps the cached rows; "clear unpinned cache" in settings frees them
-    if (offline) syncAccount(acc.id, { pull: [node.key] }).catch(() => {})
+    if (offline) syncAccount(acc.id, { pull: [node.key], wait: true }).catch(() => {})
     emit({ type: 'nodes', acc: node.acc })
   }
 
@@ -217,7 +218,7 @@ export function TableScreen({ acc, node, sync, online }: { acc: Account; node: N
   for (let i = first; i < last; i++) {
     const r = rowAt(i)
     rows.push(
-      <div key={r ? r.id : `p${i}`} class={`grid-row${r?.pending ? ` pending ${r.pending}` : ''}`}
+      <div key={r ? r.id : `p${i}`} class="grid-row"
         style={{ top: `${ROW_H + i * ROW_H}px`, width: `${totalW}px` }}
         onClick={() => r && setEditing(r)} role="row" aria-rowindex={i + 2}>
         {columns.map((c, ci) => (
@@ -229,8 +230,6 @@ export function TableScreen({ acc, node, sync, online }: { acc: Account; node: N
     )
   }
 
-  const pendingHere = result?.pending ?? 0
-  const conflictsHere = result?.conflicts ?? 0
   const noData = result && result.columns.length === 0
 
   return (
@@ -247,14 +246,16 @@ export function TableScreen({ acc, node, sync, online }: { acc: Account; node: N
           <Icon name="sort" size={18} /><span class="hide-sm">排序</span>{(query?.sort.length ?? 0) > 0 && <span class="count">{query!.sort.length}</span>}
         </button>
         {canCreate && result && result.columns.length > 0 && (
-          <button class="btn primary" onClick={() => setEditing('new')}><Icon name="plus" size={18} />新增</button>
+          <button class="btn primary" onClick={() => setEditing('new')} disabled={!online} title={online ? undefined : '離線時無法編輯'}>
+            <Icon name="plus" size={18} />新增
+          </button>
         )}
         <button class={`btn icon-only${node.offline ? ' primary' : ''}`} onClick={togglePin}
           title={node.offline ? '已設為離線可用（背景同步）' : '設為離線可用（背景同步）'} aria-pressed={node.offline}>
           <Icon name="pin" size={18} />
         </button>
         <button class={`btn icon-only${sync?.running ? ' spin' : ''}`} disabled={!online || sync?.running}
-          onClick={() => syncAccount(acc.id, { pull: [node.key], nav: true }).catch(() => {})} title="立即同步" aria-label="立即同步">
+          onClick={() => syncAccount(acc.id, { pull: [node.key], nav: true, wait: true }).catch(() => {})} title="立即同步" aria-label="立即同步">
           <Icon name="refresh" size={18} />
         </button>
       </div>
@@ -269,8 +270,6 @@ export function TableScreen({ acc, node, sync, online }: { acc: Account; node: N
           </span>
         )}
         {!online && <span class="warn">離線中</span>}
-        {pendingHere > 0 && <span class="warn">{pendingHere} 筆變更待上傳</span>}
-        {conflictsHere > 0 && <span class="err">{conflictsHere} 筆衝突或失敗</span>}
         {node.syncError && <span class="err">{node.syncError}</span>}
         {sync?.running && sync.progress && <span>同步中：{sync.progress}</span>}
         {sync?.error && !sync.running && <span class="err">{sync.error}</span>}
@@ -307,7 +306,7 @@ export function TableScreen({ acc, node, sync, online }: { acc: Account; node: N
       )}
       {editing && result && (
         <RowEditor acc={acc} node={node} columns={result.columns} row={editing === 'new' ? null : editing}
-          canUpdate={canUpdate} canDelete={canDelete} onClose={() => setEditing(null)} />
+          canUpdate={canUpdate} canDelete={canDelete} online={online} onClose={() => setEditing(null)} />
       )}
     </>
   )

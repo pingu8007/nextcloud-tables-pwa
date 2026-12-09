@@ -21,6 +21,8 @@ export interface Account {
   authError?: string
   /** whether the server answered OCS (Tables API v2) cross-origin */
   ocsAvailable?: boolean
+  /** epoch ms of the last OCS check */
+  ocsCheckedAt?: number
   createdAt: number
 }
 
@@ -148,50 +150,13 @@ export interface StoredRow {
   cells: Record<number, CellValue>
 }
 
-/** Row as seen by the UI: server state + pending local changes. */
-export interface ViewRow extends StoredRow {
-  pending?: 'create' | 'update' | 'delete' | 'conflict' | 'failed'
-}
+/** Row as shown by the UI (same as the cached server state; edits are not queued). */
+export type ViewRow = StoredRow
 
 export interface ViewMembership {
   key: string // view node key
   rowIds: number[]
 }
-
-export type OpStatus = 'pending' | 'inflight' | 'conflict' | 'failed'
-
-interface OpBase {
-  seq?: number // autoIncrement key
-  acc: string
-  tableId: number
-  /** row id, negative for rows created offline */
-  rowId: number
-  viewId?: number
-  status: OpStatus
-  error?: string
-  createdAt: number
-}
-
-export interface CreateOp extends OpBase {
-  kind: 'create'
-  cells: Record<number, CellValue>
-}
-
-export interface UpdateOp extends OpBase {
-  kind: 'update'
-  cells: Record<number, CellValue>
-  /** server values of the edited cells when the edit started */
-  base: Record<number, CellValue>
-  baseLastEditAt: string
-  /** filled on conflict */
-  server?: { cells: Record<number, CellValue>; lastEditAt: string; lastEditBy: string } | null
-}
-
-export interface DeleteOp extends OpBase {
-  kind: 'delete'
-}
-
-export type Op = CreateOp | UpdateOp | DeleteOp
 
 export interface LocalQuery {
   /** ad-hoc filter groups; groups are OR-ed, rules inside a group AND-ed */

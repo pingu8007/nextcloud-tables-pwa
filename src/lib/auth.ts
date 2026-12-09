@@ -1,7 +1,7 @@
 // Account login (OAuth2 authorization code / app password) and token refresh.
 // Usable from window and service worker (no DOM access).
 import { HttpError, NetworkError, normalizeServer, rawRequest, TablesClient, type SecretProvider } from './api'
-import { getAccount, getMeta, putAccount, setMeta } from './db'
+import { getAccount, getMeta, patchAccount, putAccount, setMeta } from './db'
 import type { Account } from './types'
 import { emit } from './bus'
 
@@ -158,17 +158,20 @@ async function refresh(accId: string, failedSecret: string | null): Promise<Acco
         client_id: acc.clientId,
         client_secret: acc.clientSecret ?? '',
       })
-      acc.secret = t.access_token
-      acc.refreshToken = t.refresh_token
-      acc.expiresAt = Date.now() + (t.expires_in - 60) * 1000
-      delete acc.authError
-      await putAccount(acc)
-      return acc
+      const updated = await patchAccount(accId, {
+        secret: t.access_token,
+        refreshToken: t.refresh_token,
+        expiresAt: Date.now() + (t.expires_in - 60) * 1000,
+      }, ['authError'])
+      if (!updated) throw new Error('account removed')
+      return updated
     } catch (e) {
-      if (e instanceof HttpError) {
-        acc.authError = '登入已失效，請重新授權'
-        await putAccount(acc)
-        emit({ type: 'accounts' })
+      // Only a rejection of the refresh token or client (HTTP 400/401 with an OAuth error,
+      // e.g. invalid_grant) means the login is gone. Throttling (429), server errors and
+      // network problems are temporary: the refresh token was not used, retry later.
+      if (e instanceof HttpError && (e.status === 400 || e.status === 401) &&
+        typeof (e.body as { error?: unknown } | undefined)?.error === 'string') {
+        await markAuthError(acc, '登入已失效，請重新授權')
       }
       throw e
     }
@@ -187,9 +190,5 @@ export const secretProvider: SecretProvider = async (acc, forceRefresh = false) 
 export const clientFor = (acc: Account) => new TablesClient(acc, secretProvider)
 
 export async function markAuthError(acc: Account, message: string) {
-  const cur = await getAccount(acc.id)
-  if (!cur) return
-  cur.authError = message
-  await putAccount(cur)
-  emit({ type: 'accounts' })
+  if (await patchAccount(acc.id, { authError: message })) emit({ type: 'accounts' })
 }

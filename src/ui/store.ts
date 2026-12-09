@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'preact/hooks'
 import { on, type BusEvent } from '../lib/bus'
-import { getAccounts, getAll, getNodes } from '../lib/db'
-import type { Account, NodeMeta, Op } from '../lib/types'
+import { getAccounts, getNodes } from '../lib/db'
+import type { Account, NodeMeta } from '../lib/types'
 
 export function useBus(handler: (e: BusEvent) => void, deps: unknown[] = []) {
   useEffect(() => on(handler), deps)
@@ -39,14 +39,6 @@ export function useSyncState(): Record<string, SyncState> {
   return s
 }
 
-export function useOutbox(): Op[] {
-  const [ops, setOps] = useState<Op[]>([])
-  const load = () => getAll<Op>('outbox').then(setOps)
-  useEffect(() => { load() }, [])
-  useBus((e) => { if (e.type === 'outbox' || e.type === 'accounts') load() })
-  return ops
-}
-
 export function useOnline(): boolean {
   const [online, set] = useState(navigator.onLine)
   useEffect(() => {
@@ -62,7 +54,8 @@ export function useOnline(): boolean {
 export function useRoute(): [string | null, (key: string | null) => void] {
   const parse = () => {
     const m = location.hash.match(/^#\/n\/(.+)$/)
-    return m ? decodeURIComponent(m[1]) : null
+    if (!m) return null
+    try { return decodeURIComponent(m[1]) } catch { return null } // malformed link: show the start screen
   }
   const [key, setKey] = useState<string | null>(parse)
   useEffect(() => {

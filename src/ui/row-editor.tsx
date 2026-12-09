@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'preact/hooks'
-import { get, getOpsForTable, rowKey } from '../lib/db'
-import { discardOp, enqueueCreate, enqueueDelete, enqueueUpdate, resolveConflict, retryOp } from '../lib/outbox'
-import type { Account, CellValue, Column, NodeMeta, Op, StoredRow, UpdateOp, ViewRow } from '../lib/types'
+import { useState } from 'preact/hooks'
+import { NetworkError } from '../lib/api'
+import { createRow, deleteRow, updateRow } from '../lib/edit'
+import { describeError } from '../lib/sync'
+import type { Account, CellValue, Column, NodeMeta, ViewRow } from '../lib/types'
 import {
   checkValue, defaultValue, display, kindOf, normalizeLocal, sameValue, validate,
 } from '../lib/values'
@@ -111,13 +112,14 @@ function Field({ c, value, readonly, error, onChange }: {
   )
 }
 
-export function RowEditor({ acc, node, columns, row, canUpdate, canDelete, onClose }: {
+export function RowEditor({ acc, node, columns, row, canUpdate, canDelete, online, onClose }: {
   acc: Account
   node: NodeMeta
   columns: Column[]
   row: ViewRow | null
   canUpdate: boolean
   canDelete: boolean
+  online: boolean
   onClose: () => void
 }) {
   const isNew = row === null
@@ -127,20 +129,29 @@ export function RowEditor({ acc, node, columns, row, canUpdate, canDelete, onClo
     return v
   })
   const [errors, setErrors] = useState<Record<number, string | null>>({})
-  const [op, setOp] = useState<Op | null>(null)
   const [confirmDelete, setConfirmDelete] = useState(false)
-  const viewId = node.type === 'view' ? node.id : undefined
-
-  useEffect(() => {
-    if (!row?.pending) return
-    getOpsForTable(acc.id, node.tableId).then((ops) => setOp(ops.find((o) => o.rowId === row.id && (o.status === 'conflict' || o.status === 'failed')) ?? null))
-  }, [row?.id])
+  const [busy, setBusy] = useState(false)
+  const [saveError, setSaveError] = useState('')
 
   const readonlyOf = (c: Column) =>
     READONLY_KINDS.has(kindOf(c)) || !!c.viewColumnInformation?.readonly ||
-    !!node.columnSettings?.find((s) => s.columnId === c.id)?.readonly || (!isNew && !canUpdate)
+    !!node.columnSettings?.find((s) => s.columnId === c.id)?.readonly || (!isNew && !canUpdate) || !online
 
-  const save = async () => {
+  /** Edits go to the server right away; on failure the dialog stays open with the input intact. */
+  const run = async (fn: () => Promise<unknown>) => {
+    setBusy(true)
+    setSaveError('')
+    try {
+      await fn()
+      onClose()
+    } catch (e) {
+      setSaveError(e instanceof NetworkError ? '無法連線到伺服器，變更未儲存。' : `儲存失敗：${describeError(e)}`)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const save = () => {
     const errs: Record<number, string | null> = {}
     let bad = false
     for (const c of columns) {
@@ -155,90 +166,40 @@ export function RowEditor({ acc, node, columns, row, canUpdate, canDelete, onClo
     if (isNew) {
       const cells: Record<number, CellValue> = {}
       for (const c of columns) if (!readonlyOf(c)) cells[c.id] = normalizeLocal(c, values[c.id])
-      await enqueueCreate(acc.id, node.tableId, viewId, cells)
-    } else {
-      const changed: Record<number, CellValue> = {}
-      for (const c of columns) {
-        if (readonlyOf(c)) continue
-        const v = normalizeLocal(c, values[c.id])
-        if (!sameValue(v, row!.cells[c.id])) changed[c.id] = v
-      }
-      if (Object.keys(changed).length) {
-        const server = row!.id > 0 ? await get<StoredRow>('rows', rowKey(acc.id, node.tableId, row!.id)) ?? null : null
-        await enqueueUpdate(acc.id, node.tableId, viewId, row!.id, changed, server)
-      }
+      return run(() => createRow(acc, node, columns, cells))
     }
-    onClose()
+    const changed: Record<number, CellValue> = {}
+    for (const c of columns) {
+      if (readonlyOf(c)) continue
+      const v = normalizeLocal(c, values[c.id])
+      if (!sameValue(v, row!.cells[c.id])) changed[c.id] = v
+    }
+    if (Object.keys(changed).length === 0) return onClose()
+    return run(() => updateRow(acc, node, columns, row!.id, changed))
   }
 
-  const doDelete = async () => {
-    await enqueueDelete(acc.id, node.tableId, viewId, row!.id)
-    onClose()
-  }
-
-  const conflict = op?.kind === 'update' && op.status === 'conflict' ? op as UpdateOp : null
-  const editable = isNew || canUpdate
+  const editable = (isNew || canUpdate) && online
 
   return (
-    <Modal title={isNew ? '新增列' : `編輯列${row!.id > 0 ? ` #${row!.id}` : '（尚未上傳）'}`} onClose={onClose} footer={
+    <Modal title={isNew ? '新增列' : `編輯列 #${row!.id}`} onClose={onClose} footer={
       <>
-        {!isNew && canDelete && (confirmDelete
-          ? <><span class="error-text">確定刪除？</span><button class="btn danger" onClick={doDelete}>刪除</button><button class="btn" onClick={() => setConfirmDelete(false)}>取消</button></>
+        {!isNew && canDelete && online && (confirmDelete
+          ? <><span class="error-text">確定刪除？</span><button class="btn danger" disabled={busy} onClick={() => run(() => deleteRow(acc, node, row!.id))}>刪除</button><button class="btn" onClick={() => setConfirmDelete(false)}>取消</button></>
           : <button class="btn danger" onClick={() => setConfirmDelete(true)}>刪除</button>)}
         <span class="spacer" />
         <button class="btn" onClick={onClose}>{editable ? '取消' : '關閉'}</button>
-        {editable && <button class="btn primary" onClick={save}>儲存</button>}
+        {editable && <button class="btn primary" onClick={save} disabled={busy}>{busy ? '儲存中…' : '儲存'}</button>}
       </>
     }>
-      {conflict && (
-        <div class="notice error">
-          <strong>同步衝突</strong>：{conflict.error}
-          {conflict.server && (
-            <ul style={{ margin: '6px 0', paddingLeft: '20px' }}>
-              {Object.keys(conflict.cells).map((k) => {
-                const c = columns.find((x) => x.id === Number(k))
-                if (!c) return null
-                return <li key={k}>{c.title}：伺服器「{display(c, conflict.server!.cells[c.id]) || '空白'}」／我的「{display(c, conflict.cells[c.id]) || '空白'}」</li>
-              })}
-            </ul>
-          )}
-          <div style={{ display: 'flex', gap: '8px', marginTop: '6px', flexWrap: 'wrap' }}>
-            {conflict.server ? (
-              <>
-                <button class="btn" onClick={async () => { await resolveConflict(conflict, 'mine'); onClose() }}>保留我的修改</button>
-                <button class="btn" onClick={async () => { await resolveConflict(conflict, 'server'); onClose() }}>使用伺服器版本</button>
-              </>
-            ) : (
-              <>
-                <button class="btn" onClick={async () => {
-                  const cells: Record<number, CellValue> = {}
-                  for (const c of columns) if (!readonlyOf(c)) cells[c.id] = normalizeLocal(c, values[c.id])
-                  await discardOp(conflict.seq!, conflict.acc, conflict.tableId)
-                  await enqueueCreate(acc.id, node.tableId, viewId, cells)
-                  onClose()
-                }}>以目前內容重新建立</button>
-                <button class="btn" onClick={async () => { await discardOp(conflict.seq!, conflict.acc, conflict.tableId); onClose() }}>接受刪除</button>
-              </>
-            )}
-          </div>
-        </div>
-      )}
-      {op && op.status === 'failed' && (
-        <div class="notice error">
-          <strong>上傳失敗</strong>：{op.error}
-          <div style={{ display: 'flex', gap: '8px', marginTop: '6px' }}>
-            <button class="btn" onClick={async () => { await retryOp(op); onClose() }}>重試</button>
-            <button class="btn" onClick={async () => { await discardOp(op.seq!, op.acc, op.tableId); onClose() }}>捨棄此變更</button>
-          </div>
-        </div>
-      )}
-      {!isNew && !canUpdate && <div class="notice">你對此{node.type === 'view' ? '檢視' : '表格'}沒有編輯權限。</div>}
+      {saveError && <div class="notice error" role="alert">{saveError}</div>}
+      {!online && <div class="notice">離線中，只能檢視。連線後即可編輯。</div>}
+      {online && !isNew && !canUpdate && <div class="notice">你對此{node.type === 'view' ? '檢視' : '表格'}沒有編輯權限。</div>}
       <form onSubmit={(e) => { e.preventDefault(); save() }}>
         {columns.map((c) => (
           <Field key={c.id} c={c} value={values[c.id]} readonly={readonlyOf(c)} error={errors[c.id] ?? null}
             onChange={(v) => setValues((x) => ({ ...x, [c.id]: v }))} />
         ))}
-        {!isNew && row && row.id > 0 && (
+        {!isNew && row && (
           <div class="hint">建立：{row.createdBy}，{row.createdAt}　最後編輯：{row.lastEditBy}，{row.lastEditAt}</div>
         )}
       </form>

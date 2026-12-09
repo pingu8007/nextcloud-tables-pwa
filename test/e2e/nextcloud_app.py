@@ -1,6 +1,6 @@
 # End-to-end test of the tables_pwa app against a local Nextcloud (see setup-nextcloud.sh):
-# log in through Nextcloud's form, open a table, reload offline from the service worker,
-# edit offline, reconnect, and check the edit on the server.
+# log in through Nextcloud's form, open a table, reload offline from the service worker
+# (rows read-only), reconnect, edit a row and check the edit on the server.
 #   pip install playwright && python test/e2e/nextcloud_app.py
 import json, os, sys, base64, urllib.request
 from playwright.sync_api import sync_playwright
@@ -46,7 +46,7 @@ with sync_playwright() as p:
         page.wait_for_timeout(500)
     print('sw scope:', page.evaluate('() => navigator.serviceWorker.getRegistration().then(r => r && r.scope)'))
 
-    # offline: reload from the SW cache, edit
+    # offline: reload from the SW cache; rows open read-only
     ctx.set_offline(True)
     page.reload()
     page.wait_for_selector('.statusline:has-text("離線中")', timeout=15000)
@@ -55,21 +55,29 @@ with sync_playwright() as p:
     except Exception:
         page.screenshot(path=OUT + 'nc-offline-fail.png'); print('offline body:', page.inner_text('body')[:300].replace('\n',' | ')); print(errs[-6:]); raise
     page.click('.grid-row:not(.head) >> nth=0')
-    page.wait_for_selector('.modal')
+    page.wait_for_selector('.modal .notice:has-text("離線中")')
+    offline_readonly = page.locator('.modal footer button:has-text("儲存")').count() == 0
+    print('offline read-only:', offline_readonly)
+    page.screenshot(path=OUT + 'nc-03-offline-readonly.png')
+    page.click('.modal footer button:has-text("關閉")')
+
+    # online again: edit goes straight to the server
+    ctx.set_offline(False)
+    page.wait_for_selector('.statusline:not(:has-text("離線中"))', timeout=15000)
+    page.click('.grid-row:not(.head) >> nth=0')
+    page.wait_for_selector('.modal footer button:has-text("儲存")')
     heading = page.inner_text('.modal header h2')
     inp = page.locator('.modal input[type=text]').first
     old = inp.input_value()
-    inp.fill(old + '（離線修改）')
+    inp.fill(old + '（線上修改）')
     page.click('.modal footer button:has-text("儲存")')
-    page.wait_for_selector('.statusline:has-text("1 筆變更待上傳")')
-    page.screenshot(path=OUT + 'nc-03-offline-edit.png')
-    ctx.set_offline(False)
-    page.wait_for_selector('.statusline:not(:has-text("待上傳"))', timeout=30000)
+    page.wait_for_selector('.modal', state='detached', timeout=20000)
     rid = int(heading.split('#')[1])
     row = api(f'/index.php/apps/tables/api/1/rows/{rid}')
-    print('server row after push:', [d['value'] for d in row['data']][:2], 'lastEditBy', row['lastEditBy'])
+    print('server row after edit:', [d['value'] for d in row['data']][:2], 'lastEditBy', row['lastEditBy'])
     b.close()
 print('console problems:', errs[:12])
-assert '（離線修改）' in row['data'][0]['value'], 'offline edit did not reach the server'
+assert offline_readonly, 'rows must be read-only offline'
+assert '（線上修改）' in row['data'][0]['value'], 'edit did not reach the server'
 assert not [e for e in errs if 'Content Security' in e], 'CSP violations'
 print('OK')

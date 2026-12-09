@@ -1,11 +1,12 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 // @ts-expect-error plain JS test helper
 import { createState, startMockServer } from './mock-server.mjs'
+import { NetworkError } from '../src/lib/api'
 import { loginWithAppPassword } from '../src/lib/auth'
-import { get, getAll, getNodes, getTableRows, getMembership, nodeKey, rowKey } from '../src/lib/db'
-import { enqueueCreate, enqueueDelete, enqueueUpdate, overlay, resolveConflict } from '../src/lib/outbox'
+import { get, getColumns, getMembership, getNode, getNodes, getTableRows, nodeKey, patchAccount, rowKey } from '../src/lib/db'
+import { createRow, deleteRow, updateRow } from '../src/lib/edit'
 import { syncAccount } from '../src/lib/sync'
-import type { Account, Op, StoredRow, UpdateOp } from '../src/lib/types'
+import type { Account, StoredRow } from '../src/lib/types'
 
 let srv: { server: import('node:http').Server; state: ReturnType<typeof createState>; url: string }
 let acc: Account
@@ -45,85 +46,95 @@ describe('nav + pull', () => {
   })
 })
 
-describe('outbox', () => {
-  beforeEach(async () => {
+describe('pull details', () => {
+  it('a view pull keeps the table-only cells of a row changed on the server', async () => {
     await syncAccount(acc.id, { pull: [nodeKey(acc.id, 'table', 1)] })
+    await ctl('/__ctl/edit', { rowId: 4, columnId: 1, value: '改過的任務' }) // row 4 is in view 5
+    await syncAccount(acc.id, { pull: [nodeKey(acc.id, 'view', 5)] })
+    const r = (await get<StoredRow>('rows', rowKey(acc.id, 1, 4)))!
+    expect(r.cells[1]).toBe('改過的任務')
+    expect(Object.keys(r.cells).length).toBe(7)
   })
 
-  it('coalesces repeated edits and drops reverted ones', async () => {
-    const server = (await get<StoredRow>('rows', rowKey(acc.id, 1, 10)))!
-    await enqueueUpdate(acc.id, 1, undefined, 10, { 1: 'A' }, server)
-    await enqueueUpdate(acc.id, 1, undefined, 10, { 1: 'B', 3: 5 }, server)
-    let ops = (await getAll<Op>('outbox')).filter((o) => o.rowId === 10)
-    expect(ops).toHaveLength(1)
-    expect((ops[0] as UpdateOp).cells).toEqual({ 1: 'B', 3: 5 })
-    await enqueueUpdate(acc.id, 1, undefined, 10, { 1: server.cells[1], 3: server.cells[3] }, server)
-    ops = (await getAll<Op>('outbox')).filter((o) => o.rowId === 10)
-    expect(ops).toHaveLength(0)
+  it('does not delete rows locally when the server changed between pages', async () => {
+    await syncAccount(acc.id, { pull: [nodeKey(acc.id, 'table', 1)] })
+    const removed = srv.state.rows.find((r: { id: number }) => r.id === 10)
+    // delete row 10 on the server right after the first page was served
+    const realFetch = globalThis.fetch
+    let calls = 0
+    vi.stubGlobal('fetch', async (...args: Parameters<typeof fetch>) => {
+      const res = await realFetch(...args)
+      if (String(args[0]).includes('/tables/1/rows') && ++calls === 1) {
+        srv.state.rows = srv.state.rows.filter((r: { id: number }) => r.id !== 10)
+      }
+      return res
+    })
+    try {
+      await syncAccount(acc.id, { pull: [nodeKey(acc.id, 'table', 1)] })
+    } finally {
+      vi.unstubAllGlobals()
+    }
+    // the shifted pages were detected: nothing deleted this time, no row skipped
+    expect(await get<StoredRow>('rows', rowKey(acc.id, 1, 10))).toBeTruthy()
+    expect(await get<StoredRow>('rows', rowKey(acc.id, 1, 500))).toBeTruthy()
+    expect(await get<StoredRow>('rows', rowKey(acc.id, 1, 501))).toBeTruthy()
+    // the next, undisturbed pull removes it
+    await syncAccount(acc.id, { pull: [nodeKey(acc.id, 'table', 1)] })
+    expect(await get<StoredRow>('rows', rowKey(acc.id, 1, 10))).toBeUndefined()
+    srv.state.rows.push(removed)
+    srv.state.rows.sort((a: { id: number }, b: { id: number }) => a.id - b.id)
+  })
+})
+
+describe('online editing', () => {
+  const tableNode = async () => (await getNode(nodeKey(acc.id, 'table', 1)))!
+  const viewNode = async () => (await getNode(nodeKey(acc.id, 'view', 5)))!
+  const cols = async (key: string) => (await getColumns(key))!.columns
+
+  beforeEach(async () => {
+    await syncAccount(acc.id, { pull: [nodeKey(acc.id, 'table', 1), nodeKey(acc.id, 'view', 5)] })
   })
 
-  it('pushes offline create + edit + delete in order and remaps temp ids', async () => {
-    const temp = await enqueueCreate(acc.id, 1, undefined, { 1: '離線新增', 2: 1 })
-    await enqueueUpdate(acc.id, 1, undefined, temp, { 3: 4 }, null) // merges into the create
-    const server = (await get<StoredRow>('rows', rowKey(acc.id, 1, 20)))!
-    await enqueueUpdate(acc.id, 1, undefined, 20, { 1: '已修改' }, server)
-    await enqueueDelete(acc.id, 1, undefined, 21)
-    const ops = await getAll<Op>('outbox')
-    expect(ops.map((o) => o.kind)).toEqual(['create', 'update', 'delete'])
-    // local overlay shows the new row and hides the deleted one
-    const view = overlay(await getTableRows(acc.id, 1), ops, 'alice')
-    expect(view.find((r) => r.id === temp)?.cells[3]).toBe(4)
-    expect(view.find((r) => r.id === 21)).toBeUndefined()
+  it('creates, updates and deletes rows on the server and in the cache', async () => {
+    const t = await tableNode()
+    const c = await cols(t.key)
+    const created = await createRow(acc, t, c, { 1: '線上新增', 2: 1, 5: 'true' })
+    expect(srv.state.rows.find((r: { id: number }) => r.id === created.id)).toBeTruthy()
+    expect((await get<StoredRow>('rows', rowKey(acc.id, 1, created.id)))!.cells[1]).toBe('線上新增')
 
-    await syncAccount(acc.id, { pushOnly: true })
-    expect(await getAll<Op>('outbox')).toHaveLength(0)
-    const created = srv.state.rows.find((r: { data: { columnId: number; value: unknown }[] }) => r.data.some((d) => d.value === '離線新增'))
-    expect(created.data.find((d: { columnId: number }) => d.columnId === 3).value).toBe(4)
-    expect(srv.state.rows.find((r: { id: number }) => r.id === 21)).toBeUndefined()
-    expect((await ctl('/__ctl/row?id=20')).data[0].value).toBe('已修改')
-    // pushed rows were pulled back
-    expect(await get<StoredRow>('rows', rowKey(acc.id, 1, created.id))).toBeTruthy()
-    expect(await get<StoredRow>('rows', rowKey(acc.id, 1, 21))).toBeUndefined()
+    await updateRow(acc, t, c, created.id, { 1: '線上修改' })
+    expect((await ctl(`/__ctl/row?id=${created.id}`)).data.find((d: { columnId: number }) => d.columnId === 1).value).toBe('線上修改')
+    expect((await get<StoredRow>('rows', rowKey(acc.id, 1, created.id)))!.cells[1]).toBe('線上修改')
+
+    await deleteRow(acc, t, created.id)
+    expect(srv.state.rows.find((r: { id: number }) => r.id === created.id)).toBeUndefined()
+    expect(await get<StoredRow>('rows', rowKey(acc.id, 1, created.id))).toBeUndefined()
   })
 
-  it('detects a conflicting remote edit and resolves with "mine"', async () => {
-    const server = (await get<StoredRow>('rows', rowKey(acc.id, 1, 30)))!
-    await enqueueUpdate(acc.id, 1, undefined, 30, { 1: '我的版本' }, server)
-    await ctl('/__ctl/edit', { rowId: 30, columnId: 1, value: 'Bob 的版本' })
-    await syncAccount(acc.id, { pushOnly: true })
-    const [op] = await getAll<UpdateOp>('outbox')
-    expect(op.status).toBe('conflict')
-    expect(op.server!.cells[1]).toBe('Bob 的版本')
-    await resolveConflict(op, 'mine')
-    await syncAccount(acc.id, { pushOnly: true })
-    expect(await getAll<Op>('outbox')).toHaveLength(0)
-    expect((await ctl('/__ctl/row?id=30')).data[0].value).toBe('我的版本')
+  it('a row created in a view joins the view and keeps the cache complete', async () => {
+    const v = await viewNode()
+    const created = await createRow(acc, v, await cols(v.key), { 1: '檢視中新增', 2: 2 })
+    expect((await getMembership(v.key))!.rowIds).toContain(created.id)
+    await deleteRow(acc, v, created.id)
+    expect((await getMembership(v.key))!.rowIds).not.toContain(created.id)
   })
 
-  it('does not flag a conflict when another column changed remotely', async () => {
-    const server = (await get<StoredRow>('rows', rowKey(acc.id, 1, 40)))!
-    await enqueueUpdate(acc.id, 1, undefined, 40, { 1: '只改任務' }, server)
-    await ctl('/__ctl/edit', { rowId: 40, columnId: 3, value: 1 })
-    await syncAccount(acc.id, { pushOnly: true })
-    expect(await getAll<Op>('outbox')).toHaveLength(0)
-    const r = await ctl('/__ctl/row?id=40')
+  it('only sends changed cells, so another column changed on the server survives', async () => {
+    const t = await tableNode()
+    await ctl('/__ctl/edit', { rowId: 30, columnId: 3, value: 1 })
+    await updateRow(acc, t, await cols(t.key), 30, { 1: '只改任務' })
+    const r = await ctl('/__ctl/row?id=30')
     expect(r.data.find((d: { columnId: number }) => d.columnId === 1).value).toBe('只改任務')
     expect(r.data.find((d: { columnId: number }) => d.columnId === 3).value).toBe(1)
   })
 
-  it('keeps ops pending when the server is unreachable', async () => {
-    const server = (await get<StoredRow>('rows', rowKey(acc.id, 1, 50)))!
-    await enqueueUpdate(acc.id, 1, undefined, 50, { 1: 'x' }, server)
-    const saved = acc.server
+  it('fails without changing the cache when the server is unreachable', async () => {
+    const t = await tableNode()
+    const before = (await get<StoredRow>('rows', rowKey(acc.id, 1, 50)))!
+    await patchAccount(acc.id, { server: 'http://127.0.0.1:1' })
     const a = (await get<Account>('accounts', acc.id))!
-    a.server = 'http://127.0.0.1:1'
-    const { putAccount } = await import('../src/lib/db')
-    await putAccount(a)
-    await expect(syncAccount(acc.id, { pushOnly: true })).rejects.toThrow()
-    expect((await getAll<Op>('outbox'))[0].status).toBe('pending')
-    a.server = saved
-    await putAccount(a)
-    await syncAccount(acc.id, { pushOnly: true })
-    expect(await getAll<Op>('outbox')).toHaveLength(0)
+    await expect(updateRow(a, t, await cols(t.key), 50, { 1: 'x' })).rejects.toBeInstanceOf(NetworkError)
+    expect((await get<StoredRow>('rows', rowKey(acc.id, 1, 50)))!.cells[1]).toBe(before.cells[1])
+    await patchAccount(acc.id, { server: srv.url })
   })
 })

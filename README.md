@@ -11,14 +11,13 @@ site, deployed to GitHub Pages at <https://pingu8007.github.io/nextcloud-tables-
 
 - Several servers and accounts at once: OAuth 2.0 (authorization code +
   refresh token) or app password
-- Tables and views: browse, add, edit and delete rows
+- Tables and views: browse, add, edit and delete rows (editing needs a
+  connection)
 - Offline viewing; filtering (AND/OR groups, magic values such as `@me` and
   `@datetime-date-today`), multi-column sorting and search keep working
   offline
-- Offline edits go into an outbox and are uploaded once the connection is
-  back, with per-column conflict detection
-- Background sync: Background Sync uploads queued edits; Periodic Background
-  Sync refreshes pinned tables and views
+- Background refresh: Periodic Background Sync refreshes pinned tables and
+  views
 - Small footprint for low-end phones: IndexedDB storage, filtering and
   sorting in a Web Worker, virtual scrolling (about 30 rows in the DOM), about
   30 KB gzipped of JavaScript
@@ -122,15 +121,25 @@ in `custom_apps/` does not trigger an integrity warning.
   Nextcloud's CSRF check. A `requesttoken` is never used: when a CSRF check
   fails on a CORS-enabled endpoint, `CORSMiddleware` logs the whole session
   out, and a token cached for offline use can go stale.
-- Before each sync the client checks with OCS that the logged-in user is still
-  the account it is syncing.
+- Before each sync and each edit the client checks with OCS that the
+  logged-in user is still the account it is working for.
 
-> **Logging out of Nextcloud deletes the app's local data**, including edits
-> that have not been uploaded yet. Nextcloud's login page (`/login?clear=1`
-> after logout) deletes every IndexedDB database of the origin, and on HTTPS
-> it also sends `Clear-Site-Data: "cache", "storage"` to browsers other than
-> Chrome. This is Nextcloud's design and an app cannot prevent it. Check the
-> sync status for pending edits before logging out.
+Logging out of Nextcloud deletes the app's cached data: Nextcloud's login page
+(`/login?clear=1` after logout) deletes every IndexedDB database of the
+origin, and on HTTPS it also sends `Clear-Site-Data: "cache", "storage"` to
+browsers other than Chrome. Edits are never queued, so nothing unsent is lost;
+the cache is downloaded again after the next login.
+
+## Hosting and credentials
+
+The standalone PWA stores app passwords and OAuth tokens (and the OAuth client
+secret) in the browser's IndexedDB, readable by any page of the same origin.
+On GitHub Pages that origin is `https://<user>.github.io`, shared by every
+project page of that user and by the user site, which can also register a
+service worker over this app's path. A bug or third-party script in any of
+those pages could read the credentials. For accounts that matter, serve the
+PWA from an origin of its own (a custom domain, or Cloudflare Pages) or use
+the Nextcloud app build, which stores no credentials.
 
 ## Server requirements
 
@@ -209,13 +218,13 @@ src/
   lib/          no DOM access; shared by the window, the worker and the service worker
     api.ts        Tables API v1 client (Basic auth, timeouts, error classes)
     auth.ts       app password / OAuth login, refresh-token rotation (Web Locks across tabs and the SW)
-    db.ts         IndexedDB: accounts / nodes / columns / rows / members / outbox / meta
-    outbox.ts     local edit queue (coalescing, reverts, temporary ids) and overlay
-    sync.ts       push → navigation list → paged download (500 rows/page); one sync per account (Web Locks)
+    db.ts         IndexedDB: accounts / nodes / columns / rows / members / meta
+    edit.ts       row create/update/delete, sent to the server at once; the cache is updated from the answer
+    sync.ts       navigation list → paged download (500 rows/page); one sync per account (Web Locks)
     query.ts      offline filter/sort engine, following the Tables web frontend and ColumnsHelper.php
     values.ts     display, comparison, serialization and validation per column type
   workers/query.worker.ts   holds only the open table; the UI fetches 100-row chunks on demand
-  sw.ts         app-shell precache, Background Sync, Periodic Sync
+  sw.ts         app-shell precache, Periodic Sync
   nextcloud.ts  Nextcloud app build: paths from the page, logged-in user check
   ui/           Preact components
 nextcloud-app/  the tables_pwa Nextcloud app (PHP); the client is built into static/
@@ -225,18 +234,22 @@ The build mode decides the target: default = PWA, `demo` = in-browser mock
 server, `nextcloud` = the app (`VITE_TARGET=nextcloud`, output in
 `nextcloud-app/static/`).
 
-**Data model.** `rows` holds server state only. Local edits live in `outbox`
-and are overlaid at display time, so downloading new data never overwrites
-unsent edits. A view's row ids are stored in `members`. Views may carry only
-some columns; their rows are merged into existing records instead of
-clearing other cells.
+**Data model.** `rows` holds server state only. A view's row ids are stored in
+`members`. Views may carry only some columns; their rows are merged into
+existing records, so the table keeps its other cells (they may be older than
+the view's until the table itself is downloaded again).
 
-**Conflicts.** Before uploading an edit, the client reads the row from the
-server. If `lastEditAt` changed *and* a column you edited now holds a
-different value on the server, the edit is marked as a conflict and you
-choose which version to keep. Changes to other columns are merged
-automatically. If the row was deleted on the server, you can recreate it
-from your version.
+**Editing.** Offline use is for viewing. Edits are sent to the server
+immediately and need a connection; there is no offline queue, so there is
+nothing to reconcile later. Only changed cells are sent and the server
+merges them into the row: concurrent changes to other columns are kept, and
+for the same column the last write wins. If the request fails, the dialog
+stays open with the input intact.
+
+**Downloads.** Rows are downloaded in pages of 500 that overlap by one row.
+If the overlap does not match, rows moved between requests (for example,
+deleted on the server); that download then deletes nothing locally, and the
+next one does.
 
 **View filters.** A view's own filter runs on the server and is not
 re-evaluated locally, so differences between the local and the server's SQL
@@ -245,12 +258,12 @@ locally and work offline.
 
 **When it syncs.**
 - In the foreground: on start, when the connection comes back, when the app
-  returns to the foreground (after 5 minutes), and every 5 minutes while open
-- After an edit: within 1.5 seconds
-- In the background: Chromium's Background Sync uploads edits when the
-  connection comes back, even if the app is closed; Periodic Sync refreshes
-  pinned items on the browser's schedule, only for an installed app
-- With Data Saver on, background runs only upload edits
+  returns to the foreground (after 5 minutes), and every 5 minutes while open.
+  Opening a table or pressing refresh waits for a sync already running
+  instead of being skipped.
+- In the background: Periodic Sync refreshes pinned items on the browser's
+  schedule (Chromium, only for an installed app)
+- With Data Saver on, there are no background downloads
 
 ## Known limitations
 
@@ -262,8 +275,9 @@ locally and work offline.
 - On iOS, an app added to the home screen finishes OAuth in Safari, which
   does not share storage with the app. Use an app password on iOS, or log in
   with OAuth in Safari before adding the app to the home screen.
-- Safari and Firefox do not support Background Sync; edits upload the next
-  time the app is opened.
+- Editing needs a connection; offline, rows open read-only.
+- Safari and Firefox do not support Periodic Background Sync; pinned items
+  refresh when the app is opened.
 - Editing columns or table structure, import/export and Contexts are not
   supported yet.
 
@@ -276,8 +290,7 @@ node test/mock-server.mjs 8081     # mock Nextcloud for manual testing: user ali
 
 The mock server reproduces the CORS and auth behaviour of a stock server as
 described above. End-to-end runs in Chrome against it covered login, a
-1200-row table, filtering and sorting, an offline reload, an offline edit and
-its upload, and a conflict.
+1200-row table, filtering and sorting, an offline reload, and editing.
 
 The client was also run in Chrome against a local Nextcloud 35.0.3 with Tables
 2.5.0 (PHP 8.3 built-in server, SQLite): app password login from another
@@ -287,8 +300,8 @@ the CORS behaviour in [Server requirements](#server-requirements).
 For the Nextcloud app, `test/e2e/setup-nextcloud.sh` sets up such a server with
 the app in `custom_apps/`, and `test/e2e/nextcloud_app.py` (Python Playwright)
 logs in through Nextcloud's form, opens a table, reloads offline from the
-service worker, edits offline, reconnects and checks the edit on the server,
-with Nextcloud's CSP enforced. Logging out was checked to delete the app's
+service worker and checks that rows are read-only, reconnects, edits a row
+and checks the edit on the server, with Nextcloud's CSP enforced. Logging out was checked to delete the app's
 IndexedDB as described above.
 
 ## AI disclosure

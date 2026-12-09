@@ -1,5 +1,5 @@
 /// <reference lib="webworker" />
-// Service worker: app-shell precache + background sync of queued edits and pinned nodes.
+// Service worker: app-shell precache + periodic background refresh of pinned tables/views.
 // Built by the service-worker plugin in vite.config.ts, which injects __PRECACHE__ and __VERSION__.
 import { syncAll } from './lib/sync'
 
@@ -76,12 +76,7 @@ self.addEventListener('fetch', (event) => {
   })())
 })
 
-// One-off Background Sync (Chromium): push queued edits when connectivity returns,
-// even if the app has been closed.
 interface SyncEvent extends ExtendableEvent { tag: string }
-self.addEventListener('sync', ((event: SyncEvent) => {
-  if (event.tag === 'nct-outbox') event.waitUntil(syncAll({ pushOnly: true }))
-}) as EventListener)
 
 // Periodic Background Sync (Chromium, installed PWA only; the browser decides the interval).
 self.addEventListener('periodicsync', ((event: SyncEvent) => {
@@ -89,7 +84,8 @@ self.addEventListener('periodicsync', ((event: SyncEvent) => {
   event.waitUntil((async () => {
     // respect data saver
     const conn = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection
-    if (conn?.saveData) return syncAll({ pushOnly: true })
+    if (conn?.saveData) return
+    // rejects when an account failed, so the browser may retry
     return syncAll({ nav: true, pull: 'offline' })
   })())
 }) as EventListener)

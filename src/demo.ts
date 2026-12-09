@@ -48,7 +48,7 @@ function bobEdits() {
   r.lastEditBy = 'bob'
   r.lastEditAt = new Date().toISOString().slice(0, 19).replace('T', ' ')
   save()
-  toast('伺服器上的第 #1 列已被 Bob 修改。若你離線時也改了 #1 的「任務」，上傳時會出現衝突。')
+  toast('伺服器上的第 #1 列已被 Bob 修改，按重新整理即可看到。')
 }
 
 function reset() {

@@ -3,7 +3,6 @@ export type BusEvent =
   | { type: 'accounts' }
   | { type: 'nodes'; acc: string }
   | { type: 'rows'; acc: string; tableId: number }
-  | { type: 'outbox'; acc: string }
   | { type: 'sync'; acc: string; running: boolean; error?: string; progress?: string }
 
 type Listener = (e: BusEvent) => void

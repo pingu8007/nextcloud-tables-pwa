@@ -6,7 +6,7 @@ import { Icon } from './icons'
 import { Navigation } from './nav'
 import { fullSync, startScheduler } from './scheduler'
 import { Settings } from './settings'
-import { useAccounts, useNodes, useOnline, useOutbox, useRoute, useSyncState } from './store'
+import { useAccounts, useNodes, useOnline, useRoute, useSyncState } from './store'
 import { TableScreen } from './table-screen'
 import { getSessionState, isNextcloudBuild, loginUrl, ncConfig, onSessionState } from '../nextcloud'
 
@@ -43,7 +43,6 @@ export function App() {
   const accounts = useAccounts()
   const nodes = useNodes(accounts)
   const sync = useSyncState()
-  const ops = useOutbox()
   const online = useOnline()
   const [route, go] = useRoute()
   const [navOpen, setNavOpen] = useState(false)
@@ -75,7 +74,6 @@ export function App() {
   const node = route ? allNodes.find((n) => n.key === route) : undefined
   const acc = node ? accounts?.find((a) => a.id === node.acc) : undefined
   const anyRunning = Object.values(sync).some((s) => s.running)
-  const problems = ops.filter((o) => o.status === 'conflict' || o.status === 'failed').length
   const authProblems = accounts?.filter((a) => a.authError).length ?? 0
 
   const select = (k: string) => { go(k); setNavOpen(false) }
@@ -97,8 +95,7 @@ export function App() {
         <div class="title">{node ? `${node.emoji ?? ''} ${node.title}` : ''}</div>
         {!online && <span class="header-btn" title="離線中" role="img" aria-label="離線中"><Icon name="cloud-off" /></span>}
         <button class={`header-btn${anyRunning ? ' spin' : ''}`} onClick={() => setSettings(true)} aria-label="同步狀態">
-          <Icon name={problems + authProblems > 0 ? 'alert' : 'refresh'} />
-          {ops.length > 0 && <span class={`badge${problems ? ' warn' : ''}`}>{ops.length}</span>}
+          <Icon name={authProblems > 0 ? 'alert' : 'refresh'} />
         </button>
       </header>
       <div id="body">
@@ -129,7 +126,7 @@ export function App() {
       </div>
       {!isNextcloudBuild && addAccount && <AccountDialog initial={addAccount} onClose={() => { setAddAccount(null); fullSync(true) }} />}
       {settings && accounts && (
-        <Settings accounts={accounts} nodes={nodes} ops={ops} onClose={() => setSettings(false)} onRelogin={relogin}
+        <Settings accounts={accounts} onClose={() => setSettings(false)} onRelogin={relogin}
           updateReady={updateReady} onUpdate={() => window.dispatchEvent(new Event('nct-apply-update'))} />
       )}
       {toast && <div class="toast" role="status">{toast}<button onClick={() => setToast(null)}>關閉</button></div>}

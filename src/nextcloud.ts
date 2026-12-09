@@ -3,7 +3,7 @@
 // logged-in user; there is no OAuth, app password or account management.
 import { HttpError, NetworkError, rawRequest } from './lib/api'
 import { emit } from './lib/bus'
-import { getAccounts, purgeAccount, putAccount } from './lib/db'
+import { getAccounts, patchAccount, purgeAccount, putAccount } from './lib/db'
 import type { Account } from './lib/types'
 
 export interface NcConfig {
@@ -62,7 +62,7 @@ export async function bootstrapSession(cfg: NcConfig): Promise<SessionState> {
   } catch (e) {
     if (e instanceof HttpError && e.status === 401) {
       for (const a of accounts) {
-        if (!a.authError) { a.authError = 'Nextcloud 登入已失效，請重新登入'; await putAccount(a) }
+        if (!a.authError) await patchAccount(a.id, { authError: 'Nextcloud 登入已失效，請重新登入' })
       }
       emit({ type: 'accounts' })
       return 'logged-out'
@@ -72,19 +72,17 @@ export async function bootstrapSession(cfg: NcConfig): Promise<SessionState> {
   }
   const id = `${user.id}@${server.replace(/^https?:\/\//, '')}`
   for (const a of accounts) if (a.id !== id) await purgeAccount(a.id)
-  const prev = accounts.find((a) => a.id === id)
-  const acc: Account = {
-    ...(prev ?? { createdAt: Date.now() }),
-    id,
+  const fields = {
     server,
     userId: user.id,
     displayName: user.displayname || user['display-name'] || user.id,
-    authType: 'session',
+    authType: 'session' as const,
     secret: '',
     ocsAvailable: true,
-  } as Account
-  delete acc.authError
-  await putAccount(acc)
+  }
+  if (!(await patchAccount(id, fields, ['authError']))) {
+    await putAccount({ id, createdAt: Date.now(), ...fields } satisfies Account)
+  }
   emit({ type: 'accounts' })
   return 'ok'
 }

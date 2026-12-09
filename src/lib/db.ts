@@ -1,10 +1,11 @@
 // Minimal promise wrapper around IndexedDB. Works in window, worker and service worker.
-import type { Account, NodeColumns, NodeMeta, Op, StoredRow, ViewMembership } from './types'
+import type { Account, NodeColumns, NodeMeta, StoredRow, ViewMembership } from './types'
 
 export const DB_NAME = 'nc-tables-pwa'
-const DB_VERSION = 1
+// v2: the offline edit queue ("outbox" store) was removed; edits go to the server directly
+const DB_VERSION = 2
 
-export type StoreName = 'accounts' | 'nodes' | 'columns' | 'rows' | 'members' | 'outbox' | 'meta'
+export type StoreName = 'accounts' | 'nodes' | 'columns' | 'rows' | 'members' | 'meta'
 
 let dbPromise: Promise<IDBDatabase> | null = null
 
@@ -12,20 +13,20 @@ export function openDb(): Promise<IDBDatabase> {
   if (dbPromise) return dbPromise
   dbPromise = new Promise((resolve, reject) => {
     const req = indexedDB.open(DB_NAME, DB_VERSION)
-    req.onupgradeneeded = () => {
+    req.onupgradeneeded = (ev) => {
       const db = req.result
-      db.createObjectStore('accounts', { keyPath: 'id' })
-      const nodes = db.createObjectStore('nodes', { keyPath: 'key' })
-      nodes.createIndex('acc', 'acc')
-      db.createObjectStore('columns', { keyPath: 'key' })
-      const rows = db.createObjectStore('rows', { keyPath: 'k' })
-      rows.createIndex('table', ['acc', 'tableId'])
-      rows.createIndex('acc', 'acc')
-      db.createObjectStore('members', { keyPath: 'key' })
-      const outbox = db.createObjectStore('outbox', { keyPath: 'seq', autoIncrement: true })
-      outbox.createIndex('acc', 'acc')
-      outbox.createIndex('table', ['acc', 'tableId'])
-      db.createObjectStore('meta')
+      if (ev.oldVersion < 1) {
+        db.createObjectStore('accounts', { keyPath: 'id' })
+        const nodes = db.createObjectStore('nodes', { keyPath: 'key' })
+        nodes.createIndex('acc', 'acc')
+        db.createObjectStore('columns', { keyPath: 'key' })
+        const rows = db.createObjectStore('rows', { keyPath: 'k' })
+        rows.createIndex('table', ['acc', 'tableId'])
+        rows.createIndex('acc', 'acc')
+        db.createObjectStore('members', { keyPath: 'key' })
+        db.createObjectStore('meta')
+      }
+      if (db.objectStoreNames.contains('outbox')) db.deleteObjectStore('outbox')
     }
     req.onsuccess = () => {
       const db = req.result
@@ -37,7 +38,9 @@ export function openDb(): Promise<IDBDatabase> {
       resolve(db)
     }
     req.onerror = () => reject(req.error)
-    req.onblocked = () => reject(new Error('IndexedDB upgrade blocked by another tab'))
+    // an open tab of an older version is still closing its connection (onversionchange
+    // above); the open request continues once it has, so just wait
+    req.onblocked = () => {}
   })
   return dbPromise
 }
@@ -101,6 +104,22 @@ export const getAccounts = () => getAll<Account>('accounts')
 export const getAccount = (id: string) => get<Account>('accounts', id)
 export const putAccount = (a: Account) => put('accounts', a)
 
+/**
+ * Change some fields of an account in one transaction. Use this instead of
+ * read + putAccount, which could write back an outdated (already rotated) token.
+ * `remove` lists fields to delete. Returns the updated account, or undefined if gone.
+ */
+export const patchAccount = (id: string, patch: Partial<Account>, remove: (keyof Account)[] = []) =>
+  tx('accounts', 'readwrite', async (t) => {
+    const store = t.objectStore('accounts')
+    const cur = await reqP(store.get(id) as IDBRequest<Account | undefined>)
+    if (!cur) return undefined
+    const next = { ...cur, ...patch }
+    for (const k of remove) delete next[k]
+    store.put(next)
+    return next
+  })
+
 export const getNodes = (acc: string) => getAllByIndex<NodeMeta>('nodes', 'acc', acc)
 export const getNode = (key: string) => get<NodeMeta>('nodes', key)
 export const getColumns = (key: string) => get<NodeColumns>('columns', key)
@@ -108,11 +127,6 @@ export const getMembership = (key: string) => get<ViewMembership>('members', key
 
 export const getTableRows = (acc: string, tableId: number) =>
   getAllByIndex<StoredRow>('rows', 'table', [acc, tableId])
-
-export const getOpsForTable = (acc: string, tableId: number) =>
-  getAllByIndex<Op>('outbox', 'table', [acc, tableId])
-
-export const getOpsForAccount = (acc: string) => getAllByIndex<Op>('outbox', 'acc', acc)
 
 export async function getMeta<T>(key: string): Promise<T | undefined> {
   return get<T>('meta', key)
@@ -123,15 +137,13 @@ export async function setMeta(key: string, value: unknown) {
 
 /** Remove everything belonging to an account. */
 export async function purgeAccount(acc: string) {
-  await tx(['accounts', 'nodes', 'columns', 'rows', 'members', 'outbox'], 'readwrite', async (t) => {
+  await tx(['accounts', 'nodes', 'columns', 'rows', 'members'], 'readwrite', (t) => {
     t.objectStore('accounts').delete(acc)
     const range = IDBKeyRange.bound(`${acc}|`, `${acc}|\uffff`)
     t.objectStore('nodes').delete(range)
     t.objectStore('columns').delete(range)
     t.objectStore('members').delete(range)
     t.objectStore('rows').delete(range)
-    const keys = await reqP(t.objectStore('outbox').index('acc').getAllKeys(acc))
-    for (const k of keys) t.objectStore('outbox').delete(k)
   })
 }
 

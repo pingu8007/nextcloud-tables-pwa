@@ -1,22 +1,16 @@
 import { useEffect, useState } from 'preact/hooks'
 import { emit } from '../lib/bus'
 import { getNodes, purgeAccount, storageEstimate } from '../lib/db'
-import { discardOp, retryOp } from '../lib/outbox'
 import { addViewById, describeError, evictNode, syncAll } from '../lib/sync'
-import type { Account, NodeMeta, Op } from '../lib/types'
+import type { Account } from '../lib/types'
 import { Modal } from './modal'
 import { isNextcloudBuild } from '../nextcloud'
 import { accountLabel } from './nav'
 
 const fmtBytes = (n: number) => n > 1 << 20 ? `${(n / (1 << 20)).toFixed(1)} MB` : `${Math.ceil(n / 1024)} KB`
 
-const OP_LABEL: Record<string, string> = { create: '新增', update: '修改', delete: '刪除' }
-const STATUS_LABEL: Record<string, string> = { pending: '待上傳', inflight: '上傳中', conflict: '衝突', failed: '失敗' }
-
-export function Settings({ accounts, nodes, ops, onClose, onRelogin, updateReady, onUpdate }: {
+export function Settings({ accounts, onClose, onRelogin, updateReady, onUpdate }: {
   accounts: Account[]
-  nodes: Record<string, NodeMeta[]>
-  ops: Op[]
   onClose: () => void
   onRelogin: (a: Account) => void
   updateReady: boolean
@@ -33,12 +27,6 @@ export function Settings({ accounts, nodes, ops, onClose, onRelogin, updateReady
     refreshUsage()
     navigator.storage?.persisted?.().then(setPersisted)
   }, [])
-
-  const nodeTitle = (op: Op) => {
-    const list = nodes[op.acc] ?? []
-    const n = list.find((x) => x.type === (op.viewId ? 'view' : 'table') && x.id === (op.viewId ?? op.tableId))
-    return n?.title ?? `#${op.tableId}`
-  }
 
   const clearUnpinned = async () => {
     for (const a of accounts) {
@@ -94,29 +82,16 @@ export function Settings({ accounts, nodes, ops, onClose, onRelogin, updateReady
         {accounts.length === 0 && <li class="hint">尚無帳號</li>}
       </ul>
       {isNextcloudBuild && (
-        <p class="hint">登出 Nextcloud 時，Nextcloud 會清除此瀏覽器的本機資料，包含快取的表格與<strong>尚未上傳的變更</strong>。登出前請確認下方沒有待上傳的變更。</p>
+        <p class="hint">登出 Nextcloud 時，Nextcloud 會清除此瀏覽器的本機快取；下次登入後需重新下載。</p>
       )}
       {confirmRemove && (
-        <p class="hint">移除帳號會刪除此裝置上該帳號的快取資料與<strong>尚未上傳的變更</strong>，伺服器上的資料不受影響。OAuth 授權需另到 Nextcloud「安全性」頁撤銷。</p>
+        <p class="hint">移除帳號會刪除此裝置上該帳號的快取資料，伺服器上的資料不受影響。OAuth 授權需另到 Nextcloud「安全性」頁撤銷。</p>
       )}
 
-      <div class="section-title">待上傳的變更（{ops.length}）</div>
-      {ops.length === 0 ? <p class="hint">所有變更皆已同步。</p> : (
-        <ul class="list">
-          {ops.slice().sort((x, y) => x.seq! - y.seq!).map((op) => (
-            <li key={op.seq}>
-              <div class="grow">
-                <div>{OP_LABEL[op.kind]}・{nodeTitle(op)}・{op.rowId > 0 ? `#${op.rowId}` : '新列'}</div>
-                <div class="sub">{STATUS_LABEL[op.status]}{op.error ? `：${op.error}` : ''}・{new Date(op.createdAt).toLocaleString()}</div>
-              </div>
-              {op.status === 'failed' && <button class="btn" onClick={() => retryOp(op)}>重試</button>}
-              {op.status !== 'inflight' && <button class="btn danger" onClick={() => discardOp(op.seq!, op.acc, op.tableId)}>捨棄</button>}
-            </li>
-          ))}
-        </ul>
-      )}
+      <div class="section-title">同步</div>
+      <p class="hint">編輯會立即送到伺服器，需要連線；離線時只能檢視已下載的資料。</p>
       <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginTop: '8px' }}>
-        <button class="btn" onClick={() => syncAll({ nav: true, pull: 'offline' })} disabled={!navigator.onLine}>立即同步全部</button>
+        <button class="btn" onClick={() => syncAll({ nav: true, pull: 'offline', wait: true }).catch(() => {})} disabled={!navigator.onLine}>立即同步全部</button>
       </div>
 
       <div class="section-title">儲存空間</div>

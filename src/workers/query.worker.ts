@@ -1,9 +1,9 @@
 // Holds the rows of the open node, applies local filter/sort off the main thread and
 // hands out windows of rows for the virtual list. Only one node is kept in memory.
-import { getColumns, getMembership, getNode, getOpsForTable, getTableRows, nodeKey, reqP, rowKey, tx } from '../lib/db'
-import { overlay } from '../lib/outbox'
+// Every request gets exactly one reply, so no caller waits forever.
+import { getColumns, getMembership, getNode, getTableRows, nodeKey, reqP, rowKey, tx } from '../lib/db'
 import { columnMap, matchFilter, matchSearch, sorter, type QueryContext } from '../lib/query'
-import type { Column, LocalQuery, NodeMeta, Op, StoredRow, ViewRow } from '../lib/types'
+import type { Column, LocalQuery, NodeMeta, StoredRow, ViewRow } from '../lib/types'
 import type { WorkerRequest, WorkerResponse } from './protocol'
 
 interface State {
@@ -11,13 +11,15 @@ interface State {
   columns: Column[] // visible, ordered
   allColumns: Column[] // for value conversion in filters (incl. hidden table columns)
   rows: ViewRow[]
-  ops: Op[]
   order: Int32Array // indexes into rows after filter/sort
   query: LocalQuery
   ctx: QueryContext
 }
 
 let state: State | null = null
+/** What the UI currently wants; loads started for anything older are discarded. */
+let wanted: { key: string; query: LocalQuery; ctx: QueryContext } | null = null
+let generation = 0
 const post = (m: WorkerResponse) => (self as unknown as Worker).postMessage(m)
 
 function orderColumns(node: NodeMeta, cols: Column[]): Column[] {
@@ -40,23 +42,19 @@ async function load(key: string, query: LocalQuery, ctx: QueryContext): Promise<
   }
   const columns = orderColumns(node, nc?.columns ?? [])
 
-  let server: StoredRow[]
+  let rows: StoredRow[]
   if (node.type === 'table') {
-    server = await getTableRows(node.acc, node.tableId)
+    rows = await getTableRows(node.acc, node.tableId)
   } else {
     const m = await getMembership(key)
     const ids = m?.rowIds ?? []
-    server = await tx('rows', 'readonly', async (t) => {
+    rows = await tx('rows', 'readonly', async (t) => {
       const store = t.objectStore('rows')
       const reqs = ids.map((id) => reqP(store.get(rowKey(node.acc, node.tableId, id)) as IDBRequest<StoredRow | undefined>))
       return (await Promise.all(reqs)).filter((r): r is StoredRow => !!r)
     })
   }
-  let ops = await getOpsForTable(node.acc, node.tableId)
-  // rows created in another view of the same table don't belong here
-  if (node.type === 'view') ops = ops.filter((o) => o.kind !== 'create' || o.viewId === node.id)
-  const rows = overlay(server, ops, ctx.userId)
-  return { node, columns, allColumns: tableCols, rows, ops, order: new Int32Array(0), query, ctx }
+  return { node, columns, allColumns: tableCols, rows, order: new Int32Array(0), query, ctx }
 }
 
 function compute(s: State) {
@@ -78,40 +76,42 @@ function compute(s: State) {
 }
 
 function summary(s: State, reqId: number): WorkerResponse {
-  const pending = s.ops.length
-  const conflicts = s.ops.filter((o) => o.status === 'conflict' || o.status === 'failed').length
   return {
     type: 'result', reqId, key: s.node.key, count: s.order.length, total: s.rows.length,
-    columns: s.columns, allColumns: s.allColumns, node: s.node, pending, conflicts,
+    columns: s.columns, allColumns: s.allColumns, node: s.node,
   }
 }
 
 self.addEventListener('message', async (ev: MessageEvent<WorkerRequest>) => {
   const m = ev.data
+  const fail = (message: string) => post({ type: 'error', reqId: m.reqId, message })
   try {
     switch (m.type) {
       case 'open':
       case 'reload': {
-        const key = m.type === 'open' ? m.key : state?.node.key
-        if (!key) return
-        const q = m.type === 'open' ? m.query : state!.query
-        const ctx = m.type === 'open' ? m.ctx : state!.ctx
-        const s = await load(key, q, ctx)
-        if (!s) { state = null; post({ type: 'error', reqId: m.reqId, message: 'not found' }); return }
+        if (m.type === 'open') wanted = { key: m.key, query: m.query, ctx: m.ctx }
+        if (!wanted) return fail('nothing open')
+        const my = ++generation
+        const { key, query, ctx } = wanted
+        const s = await load(key, query, ctx)
+        // a later open/reload/close started while we were loading: its answer counts
+        if (my !== generation) return fail('superseded')
+        if (!s) { state = null; return fail('not found') }
         compute(s)
         state = s
         post(summary(s, m.reqId))
         break
       }
       case 'query': {
-        if (!state) return
+        if (wanted) wanted.query = m.query
+        if (!state || state.node.key !== wanted?.key) return fail('not ready')
         state.query = m.query
         compute(state)
         post(summary(state, m.reqId))
         break
       }
       case 'range': {
-        if (!state || state.node.key !== m.key) return
+        if (!state || state.node.key !== m.key) return fail('not ready')
         const end = Math.min(m.end, state.order.length)
         const rows: ViewRow[] = []
         for (let i = Math.max(0, m.start); i < end; i++) rows.push(state.rows[state.order[i]])
@@ -120,9 +120,12 @@ self.addEventListener('message', async (ev: MessageEvent<WorkerRequest>) => {
       }
       case 'close':
         state = null
+        wanted = null
+        generation++
+        fail('closed')
         break
     }
   } catch (e) {
-    post({ type: 'error', reqId: m.reqId, message: (e as Error).message })
+    fail((e as Error).message)
   }
 })

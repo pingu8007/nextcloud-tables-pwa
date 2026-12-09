@@ -7,16 +7,16 @@
       xsi:noNamespaceSchemaLocation="https://apps.nextcloud.com/schema/apps/info.xsd">
 	<id>tables_pwa</id>
 	<name>Tables Offline</name>
-	<summary>Fast, offline-first viewer and editor for Nextcloud Tables</summary>
-	<description><![CDATA[A lightweight client for the Tables app that keeps working offline:
-cached tables and views, local filtering and sorting, and an outbox for edits
-made without a connection. It runs as its own full-screen page.
+	<summary>Fast viewer for Nextcloud Tables that works offline, with online editing</summary>
+	<description><![CDATA[A lightweight client for the Tables app for viewing offline:
+cached tables and views with local filtering and sorting. Editing works while
+online. It runs as its own full-screen page.
 
 **AI-generated content**: this app is written and maintained by Claude, an AI
 model made by Anthropic, on behalf of the repository owner. Review before use.
 
-Note: Nextcloud deletes the browser's local databases when you log out, so
-edits that have not been uploaded yet are lost on logout.]]></description>
+Note: Nextcloud deletes the browser's local databases when you log out; the
+cache is downloaded again after the next login.]]></description>
 	<version>0.1.0</version>
 	<licence>AGPL-3.0-or-later</licence>
 	<author homepage="https://github.com/pingu8007/nextcloud-tables-pwa">Claude (Anthropic), for pingu8007</author>

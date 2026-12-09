@@ -239,10 +239,6 @@ code { background: var(--color-background-dark); padding: 1px 4px; border-radius
 .cell .progress { width: 100%; height: 6px; border-radius: 3px; background: var(--color-background-dark); overflow: hidden; }
 .cell .progress > i { display: block; height: 100%; background: var(--color-primary); }
 .cell .stars { color: #f0a200; letter-spacing: 1px; }
-.grid-row.pending .cell.first { box-shadow: inset 3px 0 0 var(--color-primary); }
-.grid-row.pending .cell.first.frozen-last { box-shadow: inset 3px 0 0 var(--color-primary), 4px 0 4px -4px var(--color-box-shadow); }
-.grid-row.conflict .cell.first, .grid-row.failed .cell.first { box-shadow: inset 3px 0 0 var(--color-error); }
-.grid-row.conflict .cell.first.frozen-last, .grid-row.failed .cell.first.frozen-last { box-shadow: inset 3px 0 0 var(--color-error), 4px 0 4px -4px var(--color-box-shadow); }
 .placeholder { color: var(--color-text-maxcontrast); }
 
 /* ---------- dialogs ---------- */

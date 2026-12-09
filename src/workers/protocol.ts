@@ -11,7 +11,7 @@ export type WorkerRequest =
 export type WorkerResponse =
   | {
     type: 'result'; reqId: number; key: string; count: number; total: number
-    columns: Column[]; allColumns: Column[]; node: NodeMeta; pending: number; conflicts: number
+    columns: Column[]; allColumns: Column[]; node: NodeMeta
   }
   | { type: 'range'; reqId: number; key: string; start: number; rows: ViewRow[] }
   | { type: 'error'; reqId: number; message: string }

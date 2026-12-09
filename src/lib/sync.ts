@@ -1,13 +1,11 @@
-// Sync engine: push queued edits, refresh navigation, pull rows of selected nodes.
+// Sync engine: refresh the navigation and download rows of selected tables/views.
+// Edits are not queued: they go to the server directly (edit.ts) and need a connection.
 // Runs in windows and in the service worker; one sync per account at a time (Web Locks).
 import { HttpError, NetworkError, isAuthError, rawRequest, tableToNode, toStoredRow, viewToNode, type ApiRow, type ApiTable, type ApiView } from './api'
 import { clientFor, markAuthError } from './auth'
 import { emit } from './bus'
-import {
-  getAccount, getAccounts, getColumns, getNode, getNodes, getOpsForAccount, nodeKey, putAccount, reqP, rowKey, tx,
-} from './db'
-import { sameValue, toApiValue } from './values'
-import type { Account, Column, CreateOp, NodeColumns, NodeMeta, Op, StoredRow, UpdateOp, ViewMembership } from './types'
+import { getAccount, getAccounts, getColumns, getNode, getNodes, nodeKey, patchAccount, reqP, tx } from './db'
+import type { Account, NodeColumns, NodeMeta, StoredRow, ViewMembership } from './types'
 
 const PAGE = 500
 const OCS_RETRY_MS = 24 * 3600_000
@@ -17,54 +15,52 @@ export interface SyncOptions {
   nav?: boolean
   /** node keys to pull; 'offline' = all nodes pinned for offline use */
   pull?: string[] | 'offline'
-  /** only push the outbox */
-  pushOnly?: boolean
+  /**
+   * Wait for a sync already running for the account instead of skipping.
+   * Use for pulls the user asked for (opening a table, the refresh button);
+   * background syncs skip so they never pile up.
+   */
+  wait?: boolean
 }
 
-async function withLock<T>(name: string, fn: () => Promise<T>): Promise<T | undefined> {
+/** The account's sync lock; also taken by anything that deletes cached rows. */
+export const syncLockName = (accId: string) => `nct-sync:${accId}`
+
+export async function withSyncLock<T>(accId: string, wait: boolean, fn: () => Promise<T>): Promise<T | undefined> {
   if (typeof navigator !== 'undefined' && navigator.locks?.request) {
-    return navigator.locks.request(name, { ifAvailable: true }, async (lock) => (lock ? fn() : undefined)) as Promise<T | undefined>
+    if (wait) return navigator.locks.request(syncLockName(accId), fn) as Promise<T>
+    return navigator.locks.request(syncLockName(accId), { ifAvailable: true }, async (lock) => (lock ? fn() : undefined)) as Promise<T | undefined>
   }
   return fn()
 }
 
+/** Background sync of all accounts. Rejects if any account failed, so a browser retry can be scheduled. */
 export async function syncAll(opts: SyncOptions) {
   const accounts = await getAccounts()
+  let failed: unknown = null
   for (const a of accounts) {
     if (a.authError) continue
-    try { await syncAccount(a.id, opts) } catch { /* reported via bus */ }
+    try { await syncAccount(a.id, opts) } catch (e) { failed = e }
   }
+  if (failed) throw failed
 }
 
 export async function syncAccount(accId: string, opts: SyncOptions): Promise<void> {
-  let again = false
-  await withLock(`nct-sync:${accId}`, async () => {
+  await withSyncLock(accId, !!opts.wait, async () => {
     const acc = await getAccount(accId)
     if (!acc || acc.authError) return
     emit({ type: 'sync', acc: acc.id, running: true })
     try {
       if (acc.authType === 'session') await assertSessionUser(acc)
-      const pushed = await pushOutbox(acc)
-      if (!opts.pushOnly) {
-        if (opts.nav) await refreshNav(acc)
-        const keys = new Set<string>(opts.pull === 'offline'
-          ? (await getNodes(acc.id)).filter((n) => n.offline).map((n) => n.key)
-          : opts.pull ?? [])
-        // nodes touched by pushed edits get refreshed too
-        for (const k of pushed) keys.add(k)
-        for (const k of keys) {
-          const node = await getNode(k)
-          if (node) await pullNode(acc, node)
-        }
-      } else {
-        for (const k of pushed) {
-          const node = await getNode(k)
-          if (node) await pullNode(acc, node)
-        }
+      if (opts.nav) await refreshNav(acc)
+      const keys = opts.pull === 'offline'
+        ? (await getNodes(acc.id)).filter((n) => n.offline).map((n) => n.key)
+        : opts.pull ?? []
+      for (const k of new Set(keys)) {
+        const node = await getNode(k)
+        if (node) await pullNode(acc, node)
       }
       emit({ type: 'sync', acc: acc.id, running: false })
-      // edits queued while we were busy
-      again = (await getOpsForAccount(acc.id)).some((o) => o.status === 'pending')
     } catch (e) {
       const msg = describeError(e)
       if (isAuthError(e)) await markAuthError(acc, acc.authType === 'session' ? 'Nextcloud 登入已失效，請重新登入' : '認證失敗，請重新登入')
@@ -72,14 +68,13 @@ export async function syncAccount(accId: string, opts: SyncOptions): Promise<voi
       throw e
     }
   })
-  if (again) await syncAccount(accId, { pushOnly: true })
 }
 
 /**
  * Nextcloud app build: cookies decide who the request runs as. Make sure that is
- * still the account whose data and queued edits we are about to sync.
+ * still the account whose cache we are about to update.
  */
-async function assertSessionUser(acc: Account) {
+export async function assertSessionUser(acc: Account) {
   const r = await rawRequest(acc.server, '', '', '/ocs/v2.php/cloud/user?format=json', { timeoutMs: 15000 }, {}, true) as
     { ocs: { data: { id: string } } }
   if (r.ocs.data.id !== acc.userId) throw new HttpError(401, `logged in as another user (${r.ocs.data.id})`)
@@ -99,15 +94,10 @@ export async function refreshNav(acc: Account) {
   let views: ApiView[] = []
   let viaOcs = false
 
-  const lastTry = (acc as Account & { ocsCheckedAt?: number }).ocsCheckedAt ?? 0
+  const lastTry = acc.ocsCheckedAt ?? 0
   if (acc.ocsAvailable !== false || Date.now() - lastTry > OCS_RETRY_MS) {
     const r = await api.ocsInit()
-    const cur = (await getAccount(acc.id)) as Account & { ocsCheckedAt?: number }
-    if (cur) {
-      cur.ocsAvailable = !!r
-      cur.ocsCheckedAt = Date.now()
-      await putAccount(cur)
-    }
+    await patchAccount(acc.id, { ocsAvailable: !!r, ocsCheckedAt: Date.now() })
     if (r) { tables = r.tables; views = r.views; viaOcs = true }
   }
   if (!viaOcs) tables = await api.listTables()
@@ -123,7 +113,6 @@ export async function refreshNav(acc: Account) {
     if (!next.some((n) => n.key === k)) next.push(viewToNode(acc.id, v, prev.get(k)))
   }
   const nextKeys = new Set(next.map((n) => n.key))
-  const pendingTables = new Set((await getOpsForAccount(acc.id)).map((o) => o.tableId))
   const removed = [...prev.values()].filter((n) => !nextKeys.has(n.key))
 
   await tx(['nodes', 'columns', 'members', 'rows'], 'readwrite', async (t) => {
@@ -135,8 +124,8 @@ export async function refreshNav(acc: Account) {
       t.objectStore('nodes').delete(n.key)
       t.objectStore('columns').delete(n.key)
       t.objectStore('members').delete(n.key)
-      if (n.type === 'table' && !pendingTables.has(n.tableId)) {
-        const range = IDBKeyRange.bound(`${acc.id}|${n.tableId}|`, `${acc.id}|${n.tableId}|\uffff`)
+      if (n.type === 'table') {
+        const range = IDBKeyRange.bound(`${acc.id}|${n.tableId}|`, `${acc.id}|${n.tableId}|￿`)
         t.objectStore('rows').delete(range)
       }
     }
@@ -161,12 +150,21 @@ export async function pullNode(acc: Account, node: NodeMeta) {
   try {
     const columns = node.type === 'table' ? await api.tableColumns(node.id) : await api.viewColumns(node.id)
     const seen: number[] = []
-    for (let offset = 0; ; offset += PAGE) {
+    // Pages overlap by one row (rows come ordered by id). If a page does not start with
+    // the previous page's last row, rows moved between requests (e.g. deleted on the
+    // server) and one may have been skipped: then nothing is deleted locally this time.
+    let complete = true
+    for (let offset = 0; ; offset += PAGE - 1) {
       const page: ApiRow[] = node.type === 'table'
         ? await api.tableRows(node.id, PAGE, offset)
         : await api.viewRows(node.id, PAGE, offset)
-      await writeRows(acc.id, page, node.type === 'view')
-      for (const r of page) seen.push(r.id)
+      let fresh = page
+      if (offset > 0) {
+        if (page.length === 0 || page[0].id !== seen[seen.length - 1]) complete = false
+        else fresh = page.slice(1)
+      }
+      await writeRows(acc.id, fresh, node.type === 'view')
+      for (const r of fresh) seen.push(r.id)
       emit({ type: 'sync', acc: acc.id, running: true, progress: `${node.title} ${seen.length}` })
       if (page.length < PAGE) break
     }
@@ -174,7 +172,7 @@ export async function pullNode(acc: Account, node: NodeMeta) {
       t.objectStore('columns').put({ key: node.key, columns } satisfies NodeColumns)
       if (node.type === 'view') {
         t.objectStore('members').put({ key: node.key, rowIds: seen } satisfies ViewMembership)
-      } else {
+      } else if (complete) {
         // rows deleted on the server
         const keep = new Set(seen)
         const store = t.objectStore('rows')
@@ -209,7 +207,11 @@ export async function pullNode(acc: Account, node: NodeMeta) {
   }
 }
 
-/** Store server rows; view rows may carry only a subset of the columns, so merge them. */
+/**
+ * Store server rows. View rows carry only the view's columns: keep the other cells
+ * already cached (from the table), so the table screen does not lose them. They may be
+ * older than the view's cells until the table itself is pulled again.
+ */
 async function writeRows(acc: string, page: ApiRow[], merge: boolean) {
   if (page.length === 0) return
   await tx('rows', 'readwrite', async (t) => {
@@ -218,27 +220,25 @@ async function writeRows(acc: string, page: ApiRow[], merge: boolean) {
       const row = toStoredRow(acc, r)
       if (merge) {
         const prev = await reqP(store.get(row.k) as IDBRequest<StoredRow | undefined>)
-        if (prev && prev.lastEditAt === row.lastEditAt) row.cells = { ...prev.cells, ...row.cells }
+        if (prev) row.cells = { ...prev.cells, ...row.cells }
       }
       store.put(row)
     }
   })
 }
 
-/** Drop rows of a table that no synced node references any more. */
+/** Drop rows of a table that no cached node references any more. Call under the sync lock. */
 export async function gcTable(acc: string, tableId: number) {
   const nodes = (await getNodes(acc)).filter((n) => n.tableId === tableId)
   const tableNode = nodes.find((n) => n.type === 'table')
   if (tableNode && (await getColumns(tableNode.key))) return // full table cached
-  await tx(['members', 'rows', 'outbox'], 'readwrite', async (t) => {
+  await tx(['members', 'rows'], 'readwrite', async (t) => {
     const keep = new Set<number>()
     for (const n of nodes) {
       if (n.type !== 'view') continue
       const m = await reqP(t.objectStore('members').get(n.key) as IDBRequest<ViewMembership | undefined>)
       m?.rowIds.forEach((id) => keep.add(id))
     }
-    const ops = await reqP(t.objectStore('outbox').index('table').getAll([acc, tableId]) as IDBRequest<Op[]>)
-    ops.forEach((o) => keep.add(o.rowId))
     const store = t.objectStore('rows')
     const keys = await reqP(store.index('table').getAllKeys([acc, tableId]))
     for (const k of keys) {
@@ -247,191 +247,18 @@ export async function gcTable(acc: string, tableId: number) {
   })
 }
 
-/** Forget cached rows of a node (unpin + free storage). */
+/**
+ * Forget the cached rows of a node (frees storage). Waits for a running sync of the
+ * account, so it cannot delete pages of a download in progress.
+ */
 export async function evictNode(node: NodeMeta) {
-  await tx(['columns', 'members'], 'readwrite', (t) => {
-    t.objectStore('columns').delete(node.key)
-    t.objectStore('members').delete(node.key)
+  await withSyncLock(node.acc, true, async () => {
+    await tx(['columns', 'members'], 'readwrite', (t) => {
+      t.objectStore('columns').delete(node.key)
+      t.objectStore('members').delete(node.key)
+    })
+    // keeps rows that other cached views of the table still reference
+    await gcTable(node.acc, node.tableId)
   })
-  // keeps rows that other cached views of the table or queued edits still reference
-  await gcTable(node.acc, node.tableId)
   emit({ type: 'rows', acc: node.acc, tableId: node.tableId })
-}
-
-// ---------------- push ----------------
-
-async function columnsFor(acc: string, op: Op): Promise<Map<number, Column>> {
-  const m = new Map<number, Column>()
-  const keys = [nodeKey(acc, 'table', op.tableId)]
-  if (op.viewId) keys.unshift(nodeKey(acc, 'view', op.viewId))
-  for (const k of keys) {
-    const nc = await getColumns(k)
-    nc?.columns.forEach((c) => { if (!m.has(c.id)) m.set(c.id, c) })
-  }
-  return m
-}
-
-function apiData(cols: Map<number, Column>, cells: Record<number, unknown>) {
-  const data: Record<string, unknown> = {}
-  for (const [k, v] of Object.entries(cells)) {
-    const c = cols.get(Number(k))
-    data[k] = c ? toApiValue(c, v) : v
-  }
-  return data
-}
-
-async function setOp(op: Op) {
-  await tx('outbox', 'readwrite', (t) => reqP(t.objectStore('outbox').put(op)))
-}
-
-/** Push queued ops in order. Returns node keys whose data changed. */
-export async function pushOutbox(acc: Account): Promise<Set<string>> {
-  const touched = new Set<string>()
-  const api = clientFor(acc)
-  const seqs = (await getOpsForAccount(acc.id)).map((o) => o.seq!).sort((a, b) => a - b)
-  // Ops are re-read one by one: finishing a create rewrites later ops (temp id → real id).
-  // Ops still marked "inflight" come from a context that died mid-push (we hold the lock).
-  const blockedRows = new Set<string>()
-  let changed = false
-
-  for (const seq of seqs) {
-    const op = await tx('outbox', 'readonly', (t) => reqP(t.objectStore('outbox').get(seq) as IDBRequest<Op | undefined>))
-    if (!op) continue
-    const rk = `${op.tableId}|${op.rowId}`
-    if (op.status === 'conflict' || op.status === 'failed') { blockedRows.add(rk); continue }
-    if (blockedRows.has(rk)) continue
-    op.status = 'inflight'
-    await setOp(op)
-    try {
-      const cols = await columnsFor(acc.id, op)
-      if (op.kind === 'create') {
-        const r = op.viewId
-          ? await api.createRowInView(op.viewId, apiData(cols, op.cells))
-          : await api.createRowInTable(op.tableId, apiData(cols, op.cells))
-        await finishCreate(acc.id, op, r)
-      } else if (op.kind === 'update') {
-        if (op.rowId < 0) { blockedRows.add(rk); op.status = 'pending'; await setOp(op); continue }
-        const conflict = await checkConflict(acc, op)
-        if (conflict) { blockedRows.add(rk); changed = true; continue }
-        const r = await api.updateRow(op.rowId, apiData(cols, op.cells), op.viewId)
-        await finishUpdate(acc.id, op, r)
-      } else {
-        if (op.rowId < 0) { blockedRows.add(rk); op.status = 'pending'; await setOp(op); continue }
-        try {
-          await api.deleteRow(op.rowId, op.viewId)
-        } catch (e) {
-          if (!(e instanceof HttpError && e.status === 404)) throw e
-        }
-        await finishDelete(acc.id, op)
-      }
-      changed = true
-      touched.add(nodeKey(acc.id, 'table', op.tableId))
-      if (op.viewId) touched.add(nodeKey(acc.id, 'view', op.viewId))
-    } catch (e) {
-      if (e instanceof NetworkError || isAuthError(e) || (e instanceof HttpError && e.status >= 500) ||
-        (e instanceof HttpError && e.status === 429)) {
-        op.status = 'pending'
-        await setOp(op)
-        if (changed) emit({ type: 'outbox', acc: acc.id })
-        throw e // retry later
-      }
-      op.status = 'failed'
-      op.error = describeError(e)
-      await setOp(op)
-      blockedRows.add(rk)
-      changed = true
-    }
-  }
-  if (changed) emit({ type: 'outbox', acc: acc.id })
-  // only refresh nodes that are cached
-  const result = new Set<string>()
-  for (const k of touched) if (await getColumns(k)) result.add(k)
-  return result
-}
-
-async function checkConflict(acc: Account, op: UpdateOp): Promise<boolean> {
-  if (op.baseLastEditAt === '*') return false
-  let server: StoredRow | null
-  try {
-    server = toStoredRow(acc.id, await clientFor(acc).getRow(op.rowId))
-  } catch (e) {
-    if (e instanceof HttpError && e.status === 404) server = null
-    else if (e instanceof HttpError && e.status === 403) return false // view-only share: cannot check
-    else throw e
-  }
-  if (server && server.lastEditAt === op.baseLastEditAt) return false
-  let conflict = !server
-  if (server) {
-    for (const k of Object.keys(op.cells)) {
-      const col = Number(k)
-      const sv = server.cells[col] ?? null
-      if (!sameValue(sv, op.base[col]) && !sameValue(sv, op.cells[col])) { conflict = true; break }
-    }
-  }
-  if (!conflict) return false
-  op.status = 'conflict'
-  op.server = server ? { cells: server.cells, lastEditAt: server.lastEditAt, lastEditBy: server.lastEditBy } : null
-  op.error = server ? `${server.lastEditBy} 已於 ${server.lastEditAt} 修改此列` : '此列已在伺服器上被刪除'
-  await setOp(op)
-  return true
-}
-
-async function finishCreate(acc: string, op: CreateOp, r: ApiRow) {
-  const row = toStoredRow(acc, r)
-  await tx(['rows', 'members', 'outbox'], 'readwrite', async (t) => {
-    t.objectStore('rows').put(row)
-    if (op.viewId) {
-      const mk = nodeKey(acc, 'view', op.viewId)
-      const m = await reqP(t.objectStore('members').get(mk) as IDBRequest<ViewMembership | undefined>)
-      if (m) { m.rowIds.push(row.id); t.objectStore('members').put(m) }
-    }
-    const out = t.objectStore('outbox')
-    out.delete(op.seq!)
-    // ops queued against the temporary id while the create was on the wire
-    const rest = await reqP(out.index('table').getAll([acc, op.tableId]) as IDBRequest<Op[]>)
-    for (const o of rest) {
-      if (o.rowId !== op.rowId || o.seq === op.seq) continue
-      o.rowId = row.id
-      if (o.kind === 'update') {
-        o.baseLastEditAt = row.lastEditAt
-        for (const k of Object.keys(o.cells)) o.base[Number(k)] = row.cells[Number(k)] ?? null
-      }
-      out.put(o)
-    }
-  })
-}
-
-async function finishUpdate(acc: string, op: UpdateOp, r: ApiRow) {
-  const fresh = toStoredRow(acc, r)
-  await tx(['rows', 'outbox'], 'readwrite', async (t) => {
-    const rows = t.objectStore('rows')
-    const prev = await reqP(rows.get(fresh.k) as IDBRequest<StoredRow | undefined>)
-    if (prev) fresh.cells = { ...prev.cells, ...fresh.cells }
-    rows.put(fresh)
-    const out = t.objectStore('outbox')
-    out.delete(op.seq!)
-    // rebase later edits of the same row onto what we just wrote
-    const rest = await reqP(out.index('table').getAll([acc, op.tableId]) as IDBRequest<Op[]>)
-    for (const o of rest) {
-      if (o.kind !== 'update' || o.rowId !== op.rowId || o.seq === op.seq) continue
-      o.baseLastEditAt = fresh.lastEditAt
-      for (const k of Object.keys(o.cells)) {
-        const col = Number(k)
-        if (col in op.cells) o.base[col] = fresh.cells[col] ?? op.cells[col]
-      }
-      out.put(o)
-    }
-  })
-}
-
-async function finishDelete(acc: string, op: Op) {
-  await tx(['rows', 'members', 'outbox'], 'readwrite', async (t) => {
-    t.objectStore('rows').delete(rowKey(acc, op.tableId, op.rowId))
-    t.objectStore('outbox').delete(op.seq!)
-    if (op.viewId) {
-      const mk = nodeKey(acc, 'view', op.viewId)
-      const m = await reqP(t.objectStore('members').get(mk) as IDBRequest<ViewMembership | undefined>)
-      if (m) { m.rowIds = m.rowIds.filter((id) => id !== op.rowId); t.objectStore('members').put(m) }
-    }
-  })
 }
