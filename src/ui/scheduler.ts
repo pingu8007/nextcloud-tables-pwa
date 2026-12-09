@@ -2,6 +2,7 @@
 import { on } from '../lib/bus'
 import { getAccounts, getNodes } from '../lib/db'
 import { syncAccount, syncAll } from '../lib/sync'
+import { getSessionState, isNextcloudBuild } from '../nextcloud'
 
 const FOREGROUND_INTERVAL = 5 * 60_000
 let lastFull = 0
@@ -31,6 +32,8 @@ export function schedulePush(acc: string) {
 /** Full refresh: navigation + pinned nodes + the open node. */
 export async function fullSync(force = false) {
   if (!navigator.onLine) return
+  // Nextcloud app build: only once the logged-in user has been confirmed
+  if (isNextcloudBuild && getSessionState() !== 'ok') return
   if (!force && Date.now() - lastFull < 60_000) return
   lastFull = Date.now()
   const accounts = await getAccounts()

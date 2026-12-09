@@ -5,6 +5,7 @@ import { discardOp, retryOp } from '../lib/outbox'
 import { addViewById, describeError, evictNode, syncAll } from '../lib/sync'
 import type { Account, NodeMeta, Op } from '../lib/types'
 import { Modal } from './modal'
+import { isNextcloudBuild } from '../nextcloud'
 import { accountLabel } from './nav'
 
 const fmtBytes = (n: number) => n > 1 << 20 ? `${(n / (1 << 20)).toFixed(1)} MB` : `${Math.ceil(n / 1024)} KB`
@@ -67,8 +68,8 @@ export function Settings({ accounts, nodes, ops, onClose, onRelogin, updateReady
             <div class="grow">
               <div>{accountLabel(a)}</div>
               <div class="sub">
-                {a.authType === 'oauth' ? 'OAuth 2.0' : 'App password'}
-                {a.ocsAvailable ? '・OCS 可用（含直接共用的檢視）' : '・僅 API v1'}
+                {a.authType === 'oauth' ? 'OAuth 2.0' : a.authType === 'session' ? '目前登入的 Nextcloud 使用者' : 'App password'}
+                {a.authType !== 'session' && (a.ocsAvailable ? '・OCS 可用（含直接共用的檢視）' : '・僅 API v1')}
                 {a.authError && <span class="error-text">・{a.authError}</span>}
               </div>
               {!a.ocsAvailable && (
@@ -85,13 +86,16 @@ export function Settings({ accounts, nodes, ops, onClose, onRelogin, updateReady
               )}
             </div>
             {a.authError && <button class="btn" onClick={() => onRelogin(a)}>重新登入</button>}
-            {confirmRemove === a.id
+            {!isNextcloudBuild && (confirmRemove === a.id
               ? <button class="btn danger" onClick={async () => { await purgeAccount(a.id); emit({ type: 'accounts' }); setConfirmRemove(null); refreshUsage() }}>確認移除</button>
-              : <button class="btn danger" onClick={() => setConfirmRemove(a.id)}>移除</button>}
+              : <button class="btn danger" onClick={() => setConfirmRemove(a.id)}>移除</button>)}
           </li>
         ))}
         {accounts.length === 0 && <li class="hint">尚無帳號</li>}
       </ul>
+      {isNextcloudBuild && (
+        <p class="hint">登出 Nextcloud 時，Nextcloud 會清除此瀏覽器的本機資料，包含快取的表格與<strong>尚未上傳的變更</strong>。登出前請確認下方沒有待上傳的變更。</p>
+      )}
       {confirmRemove && (
         <p class="hint">移除帳號會刪除此裝置上該帳號的快取資料與<strong>尚未上傳的變更</strong>，伺服器上的資料不受影響。OAuth 授權需另到 Nextcloud「安全性」頁撤銷。</p>
       )}

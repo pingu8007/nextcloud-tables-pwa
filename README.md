@@ -60,7 +60,80 @@ with sample data, buttons to simulate going offline and a concurrent edit,
 and no service worker. It is for trying the UI where no server is reachable.
 The normal build contains none of this code.
 
+## Nextcloud app (`tables_offline`)
+
+The same client can be installed into Nextcloud as an app. It then runs on
+Nextcloud's own origin as a standalone full-screen page (no Nextcloud header
+or core scripts, to stay light and to start offline), opened from the app
+menu as *Tables Offline*.
+
+Differences from the standalone PWA:
+
+- **Logged-in user only.** The account is whoever is logged in to Nextcloud;
+  there is no OAuth, app password or account management. (The Nextcloud web
+  interface has no multi-account sessions.) If a different user logs in,
+  local data of the previous user is deleted.
+- **No server setup.** Same-origin requests need no CORS, so the reverse-proxy
+  configuration below is not needed. OCS is available, so views shared
+  directly with the user are listed.
+- **Theming.** The header follows the instance's theming colour.
+
+**Requirements**: Nextcloud 33–35 with the Tables app, the same range as
+the latest Tables release (2.5.0).
+
+### Build and install
+
+```sh
+npm ci
+npm run package:nextcloud    # → build/tables_offline-<version>.tar.gz
+```
+
+CI builds the same tarball on every push (workflow *Nextcloud app package*,
+artifact `tables_offline`).
+
+Install it like any manually installed app: unpack the tarball into an apps
+folder (the official Docker image uses `custom_apps/`), then enable it. Enabling
+an app changes the server's app configuration; `occ app:disable tables_offline`
+reverts it.
+
+```sh
+tar -xzf tables_offline-<version>.tar.gz -C /var/www/html/custom_apps/
+sudo -u www-data php occ app:enable tables_offline
+# official Docker image:
+docker exec -u www-data <container> php occ app:enable tables_offline
+```
+
+The app is not signed. Nextcloud's integrity check only verifies apps that
+ship with Nextcloud or contain an `appinfo/signature.json`, so an unsigned app
+in `custom_apps/` does not trigger an integrity warning.
+
+### How it fits into Nextcloud
+
+- `PageController` serves the built `static/index.html` as a blank template
+  (no layout), with Nextcloud's CSP nonce on the script tag and
+  `worker-src 'self'` added to the policy.
+- The service worker (`/apps/tables_offline/sw.js`) and the query Web Worker
+  (`/apps/tables_offline/worker.js`) are served from app routes, not from the
+  static folder. A service worker's default scope is its script's folder, and
+  a worker script is matched against service worker scopes by its own URL;
+  the static folder (`/custom_apps/…`) is outside the app route.
+- Requests carry the login cookies and `OCS-APIRequest: true`, which passes
+  Nextcloud's CSRF check. A `requesttoken` is never used: when a CSRF check
+  fails on a CORS-enabled endpoint, `CORSMiddleware` logs the whole session
+  out, and a token cached for offline use can go stale.
+- Before each sync the client checks with OCS that the logged-in user is still
+  the account it is syncing.
+
+> **Logging out of Nextcloud deletes the app's local data**, including edits
+> that have not been uploaded yet. Nextcloud's login page (`/login?clear=1`
+> after logout) deletes every IndexedDB database of the origin, and on HTTPS
+> it also sends `Clear-Site-Data: "cache", "storage"` to browsers other than
+> Chrome. This is Nextcloud's design and an app cannot prevent it. Check the
+> sync status for pending edits before logging out.
+
 ## Server requirements
+
+This section applies to the standalone PWA (another origin than Nextcloud).
 
 | Feature | Stock Nextcloud | Needs CORS from a reverse proxy |
 |---|---|---|
@@ -142,8 +215,14 @@ src/
     values.ts     display, comparison, serialization and validation per column type
   workers/query.worker.ts   holds only the open table; the UI fetches 100-row chunks on demand
   sw.ts         app-shell precache, Background Sync, Periodic Sync
+  nextcloud.ts  Nextcloud app build: paths from the page, logged-in user check
   ui/           Preact components
+nextcloud-app/  the tables_offline Nextcloud app (PHP); the client is built into static/
 ```
+
+The build mode decides the target: default = PWA, `demo` = in-browser mock
+server, `nextcloud` = the app (`VITE_TARGET=nextcloud`, output in
+`nextcloud-app/static/`).
 
 **Data model.** `rows` holds server state only. Local edits live in `outbox`
 and are overlaid at display time, so downloading new data never overwrites
@@ -204,10 +283,18 @@ The client was also run in Chrome against a local Nextcloud 35.0.3 with Tables
 origin, listing, opening a table, and adding a row. The same server confirmed
 the CORS behaviour in [Server requirements](#server-requirements).
 
+For the Nextcloud app, `test/e2e/setup-nextcloud.sh` sets up such a server with
+the app in `custom_apps/`, and `test/e2e/nextcloud_app.py` (Python Playwright)
+logs in through Nextcloud's form, opens a table, reloads offline from the
+service worker, edits offline, reconnects and checks the edit on the server,
+with Nextcloud's CSP enforced. Logging out was checked to delete the app's
+IndexedDB as described above.
+
 ## AI disclosure
 
 - **Authored by AI**: every file in this repository except `LICENSE` was
-  generated by Claude (Anthropic). `LICENSE` is the unmodified AGPL-3.0 text.
+  generated by Claude (Anthropic), including the PHP code of the Nextcloud
+  app in `nextcloud-app/`. `LICENSE` is the unmodified AGPL-3.0 text.
 - **Maintained by AI**: commits and CI changes are made by Claude. Commits
   carry a `Co-Authored-By: Claude` trailer.
 - **Human involvement**: the owner sets the requirements and project rules
@@ -218,7 +305,9 @@ the CORS behaviour in [Server requirements](#server-requirements).
   copied here; the filter semantics are reimplemented.
 - **Verification state**: tested against the mock server in
   `test/mock-core.mjs`, and in Chrome against a local Nextcloud 35.0.3 with
-  Tables 2.5.0 (see [Testing](#testing)). Not yet tested in production use,
+  Tables 2.5.0, both as a PWA and as the Nextcloud app (see
+  [Testing](#testing)). Nextcloud 33 and 34, pretty URLs (without
+  `index.php`) and reverse proxies were not tested. Not yet tested in production use,
   with OAuth against a real server, or in Safari or Firefox. Nothing is
   claimed to work beyond that.
 

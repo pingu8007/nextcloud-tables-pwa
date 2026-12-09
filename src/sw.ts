@@ -1,6 +1,6 @@
 /// <reference lib="webworker" />
 // Service worker: app-shell precache + background sync of queued edits and pinned nodes.
-// Built separately by scripts/build-sw.mjs, which injects __PRECACHE__ and __VERSION__.
+// Built by the service-worker plugin in vite.config.ts, which injects __PRECACHE__ and __VERSION__.
 import { syncAll } from './lib/sync'
 
 declare const self: ServiceWorkerGlobalScope
@@ -8,12 +8,31 @@ declare const __PRECACHE__: string[]
 declare const __VERSION__: string
 
 const CACHE = `nct-shell-${__VERSION__}`
-const scopeUrl = (p: string) => new URL(p, self.registration.scope).href
+
+// Nextcloud app build: the tables_offline app prepends `self.__NCT = {assetBase, shell}`
+// (static files live under the app folder, the page under the app route).
+const NC = (self as unknown as { __NCT?: { assetBase: string; shell: string; worker: string } }).__NCT
+const assetBase = NC ? new URL(NC.assetBase, self.location.origin).href : self.registration.scope
+const assetUrl = (p: string) => new URL(p, assetBase).href
+const SHELL = NC ? new URL(NC.shell, self.location.origin).href : assetUrl('index.html')
+/** Nextcloud app build: the query worker comes from an app route (see ServiceWorkerController) */
+const WORKER = NC ? new URL(NC.worker, self.location.origin).href : null
+/** '/index.php/apps/x/' and '/apps/x/' are the same page */
+const samePage = (a: URL, b: URL) => a.origin === b.origin &&
+  a.pathname.replace(/^(.*?)\/index\.php\//, '$1/') === b.pathname.replace(/^(.*?)\/index\.php\//, '$1/')
+
+/** Cache the Nextcloud page only if it really is the app (not a redirect to the login form). */
+async function cacheShell(cache: Cache, res: Response) {
+  if (res.ok && !res.redirected && res.type === 'basic') await cache.put(SHELL, res)
+}
 
 self.addEventListener('install', (event) => {
   event.waitUntil((async () => {
     const cache = await caches.open(CACHE)
-    await cache.addAll(__PRECACHE__.map(scopeUrl))
+    await cache.addAll([...__PRECACHE__.map(assetUrl), ...(WORKER ? [WORKER] : [])])
+    if (NC) {
+      try { await cacheShell(cache, await fetch(SHELL, { credentials: 'same-origin', cache: 'no-store' })) } catch { /* offline: cached on next visit */ }
+    }
   })())
 })
 
@@ -32,17 +51,23 @@ self.addEventListener('fetch', (event) => {
   const req = event.request
   if (req.method !== 'GET') return
   const url = new URL(req.url)
-  // only our own origin; API traffic to Nextcloud goes straight to the network
   if (url.origin !== self.location.origin) return
   if (req.mode === 'navigate') {
-    // app shell, cache first: the shell is versioned with the SW, so updates arrive
-    // through the SW update flow and offline starts are instant
+    if (NC && !samePage(url, new URL(SHELL))) return
+    // app shell, cache first: it is versioned with the SW, so updates arrive through
+    // the SW update flow and offline starts are instant
     event.respondWith((async () => {
       const cache = await caches.open(CACHE)
-      return (await cache.match(scopeUrl('./index.html'), { ignoreVary: true })) ?? fetch(req)
+      const hit = await cache.match(SHELL, { ignoreVary: true, ignoreSearch: true })
+      if (hit) return hit
+      const res = await fetch(req)
+      if (NC) await cacheShell(cache, res.clone())
+      return res
     })())
     return
   }
+  // same-origin API traffic (Nextcloud app build) goes straight to the network
+  if (NC && !url.href.startsWith(assetBase) && !(WORKER && samePage(url, new URL(WORKER)))) return
   event.respondWith((async () => {
     const cache = await caches.open(CACHE)
     // ignoreVary: hosts may send "Vary: Origin", and module scripts are requested in CORS mode

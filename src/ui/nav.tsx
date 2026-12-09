@@ -1,10 +1,12 @@
 import { useState } from 'preact/hooks'
 import type { Account, NodeMeta } from '../lib/types'
 import { Icon } from './icons'
+import { isNextcloudBuild, ncConfig } from '../nextcloud'
 import type { SyncState } from './store'
 
 export function accountLabel(a: Account) {
-  return `${a.displayName} @ ${a.server.replace(/^https?:\/\//, '')}`
+  // one account only in the Nextcloud app build: the server is implied
+  return isNextcloudBuild ? a.displayName : `${a.displayName} @ ${a.server.replace(/^https?:\/\//, '')}`
 }
 
 function NodeItem({ n, active, child, onSelect }: { n: NodeMeta; active: boolean; child?: boolean; onSelect: (k: string) => void }) {
@@ -88,7 +90,9 @@ export function Navigation({ accounts, nodes, sync, current, onSelect, onAddAcco
             <input type="checkbox" checked={showArchived} onChange={(e) => setShowArchived(e.currentTarget.checked)} />
             <span class="label">顯示已封存表格</span>
           </label>
-          <button class="nav-item" onClick={onAddAccount}><span class="emoji"><Icon name="plus" size={18} /></span><span class="label">新增帳號</span></button>
+          {isNextcloudBuild
+            ? <a class="nav-item" href={ncConfig()?.home ?? '/'}><span class="emoji"><Icon name="up" size={18} /></span><span class="label">回到 Nextcloud</span></a>
+            : <button class="nav-item" onClick={onAddAccount}><span class="emoji"><Icon name="plus" size={18} /></span><span class="label">新增帳號</span></button>}
           <button class="nav-item" onClick={onSettings}><span class="emoji"><Icon name="cog" size={18} /></span><span class="label">設定與同步狀態</span></button>
         </div>
       </nav>

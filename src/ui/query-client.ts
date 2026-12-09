@@ -1,3 +1,4 @@
+import { isNextcloudBuild, ncConfig } from '../nextcloud'
 import type { WorkerRequest, WorkerResponse } from '../workers/protocol'
 
 type Pending = (r: WorkerResponse) => void
@@ -11,7 +12,12 @@ class QueryClient {
 
   private ensure(): Worker {
     if (this.worker) return this.worker
-    this.worker = new Worker(new URL('../workers/query.worker.ts', import.meta.url), { type: 'module' })
+    // Nextcloud app build: load the worker from the app route, so the service worker
+    // (whose scope is the app route) can serve it offline
+    const ncWorker = isNextcloudBuild ? ncConfig()?.worker : undefined
+    this.worker = ncWorker
+      ? new Worker(ncWorker, { type: 'module' })
+      : new Worker(new URL('../workers/query.worker.ts', import.meta.url), { type: 'module' })
     this.worker.onmessage = (e: MessageEvent<WorkerResponse>) => {
       const cb = this.pending.get(e.data.reqId)
       if (cb) { this.pending.delete(e.data.reqId); cb(e.data) }

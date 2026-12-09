@@ -1,0 +1,38 @@
+<?xml version="1.0"?>
+<!--
+  SPDX-License-Identifier: AGPL-3.0-or-later
+  AI-generated (Claude, Anthropic) for the repository owner; see README "AI disclosure".
+-->
+<info xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+      xsi:noNamespaceSchemaLocation="https://apps.nextcloud.com/schema/apps/info.xsd">
+	<id>tables_offline</id>
+	<name>Tables Offline</name>
+	<summary>Fast, offline-first viewer and editor for Nextcloud Tables</summary>
+	<description><![CDATA[A lightweight client for the Tables app that keeps working offline:
+cached tables and views, local filtering and sorting, and an outbox for edits
+made without a connection. It runs as its own full-screen page.
+
+**AI-generated content**: this app is written and maintained by Claude, an AI
+model made by Anthropic, on behalf of the repository owner. Review before use.
+
+Note: Nextcloud deletes the browser's local databases when you log out, so
+edits that have not been uploaded yet are lost on logout.]]></description>
+	<version>0.1.0</version>
+	<licence>AGPL-3.0-or-later</licence>
+	<author homepage="https://github.com/pingu8007/nextcloud-tables-pwa">Claude (Anthropic), for pingu8007</author>
+	<namespace>TablesOffline</namespace>
+	<category>office</category>
+	<bugs>https://github.com/pingu8007/nextcloud-tables-pwa/issues</bugs>
+	<repository type="git">https://github.com/pingu8007/nextcloud-tables-pwa.git</repository>
+	<dependencies>
+		<!-- same range as the latest Tables release (v2.5.0) -->
+		<nextcloud min-version="33" max-version="35"/>
+	</dependencies>
+	<navigations>
+		<navigation>
+			<name>Tables Offline</name>
+			<route>tables_offline.page.index</route>
+			<icon>app.svg</icon>
+		</navigation>
+	</navigations>
+</info>

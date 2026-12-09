@@ -51,7 +51,13 @@ export interface RequestOpts {
   timeoutMs?: number
 }
 
-/** Low-level request with credentials supplied by the caller (no refresh logic). */
+/**
+ * Low-level request with credentials supplied by the caller (no refresh logic).
+ * `session` = same-origin request in the Nextcloud app build: the login cookies
+ * authenticate, and `OCS-APIRequest: true` satisfies Nextcloud's CSRF check
+ * (Request::passesCSRFCheck). Never rely on a requesttoken there: on a failed
+ * CSRF check CORSMiddleware logs the whole session out.
+ */
 export async function rawRequest(
   server: string,
   user: string,
@@ -59,12 +65,11 @@ export async function rawRequest(
   path: string,
   opts: RequestOpts = {},
   extraHeaders: Record<string, string> = {},
+  session = false,
 ): Promise<unknown> {
-  const headers: Record<string, string> = {
-    Authorization: basic(user, secret),
-    Accept: 'application/json',
-    ...extraHeaders,
-  }
+  const headers: Record<string, string> = session
+    ? { 'OCS-APIRequest': 'true', Accept: 'application/json', ...extraHeaders }
+    : { Authorization: basic(user, secret), Accept: 'application/json', ...extraHeaders }
   let body: string | undefined
   if (opts.body !== undefined) {
     headers['Content-Type'] = 'application/json'
@@ -79,7 +84,8 @@ export async function rawRequest(
       method: opts.method ?? 'GET',
       headers,
       body,
-      credentials: 'omit', // never send Nextcloud session cookies cross-origin
+      // cross-origin builds never send Nextcloud session cookies
+      credentials: session ? 'same-origin' : 'omit',
       cache: 'no-store',
       redirect: 'error',
       signal: ctrl.signal,
@@ -108,9 +114,10 @@ export class TablesClient {
   constructor(private acc: Account, private secret: SecretProvider) {}
 
   private async req<T>(path: string, opts: RequestOpts = {}, headers?: Record<string, string>): Promise<T> {
-    const s = await this.secret(this.acc)
+    const session = this.acc.authType === 'session'
+    const s = session ? '' : await this.secret(this.acc)
     try {
-      return await rawRequest(this.acc.server, this.acc.userId, s, path, opts, headers) as T
+      return await rawRequest(this.acc.server, this.acc.userId, s, path, opts, headers, session) as T
     } catch (e) {
       if (isAuthError(e) && this.acc.authType === 'oauth') {
         // access token may have been revoked/expired early; refresh once

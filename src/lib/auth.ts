@@ -176,7 +176,7 @@ async function refresh(accId: string, failedSecret: string | null): Promise<Acco
 }
 
 export const secretProvider: SecretProvider = async (acc, forceRefresh = false) => {
-  if (acc.authType !== 'oauth') return acc.secret
+  if (acc.authType !== 'oauth') return acc.secret // app password; '' for session
   if (!forceRefresh && acc.expiresAt && acc.expiresAt > Date.now()) return acc.secret
   const fresh = await refresh(acc.id, forceRefresh ? acc.secret : null)
   // keep the caller's object in sync

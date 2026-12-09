@@ -8,6 +8,36 @@ import { fullSync, startScheduler } from './scheduler'
 import { Settings } from './settings'
 import { useAccounts, useNodes, useOnline, useOutbox, useRoute, useSyncState } from './store'
 import { TableScreen } from './table-screen'
+import { getSessionState, isNextcloudBuild, loginUrl, ncConfig, onSessionState } from '../nextcloud'
+
+const nc = isNextcloudBuild ? ncConfig() : null
+
+function useSessionState() {
+  const [s, set] = useState(getSessionState())
+  useEffect(() => onSessionState(set), [])
+  return s
+}
+
+/** Nextcloud app build: shown until the logged-in user is known. */
+function NcWelcome() {
+  const state = useSessionState()
+  return (
+    <div class="empty">
+      <Icon name={state === 'offline' ? 'cloud-off' : 'table'} size={64} />
+      {state === 'logged-out' ? (
+        <>
+          <h2>請先登入 Nextcloud</h2>
+          <a class="btn primary" href={nc ? loginUrl(nc) : '#'}>前往登入</a>
+        </>
+      ) : state === 'offline' ? (
+        <>
+          <h2>目前離線</h2>
+          <p>此裝置還沒有快取資料。連線後開啟一次，之後即可離線檢視。</p>
+        </>
+      ) : <h2>正在確認 Nextcloud 登入…</h2>}
+    </div>
+  )
+}
 
 export function App() {
   const accounts = useAccounts()
@@ -24,7 +54,7 @@ export function App() {
 
   useEffect(() => {
     // OAuth redirect back: ?code=…&state=…
-    if (location.search) {
+    if (!isNextcloudBuild && location.search) {
       completeOAuth(location.search)
         .then((acc) => { if (acc) { setToast(`已登入 ${acc.userId}`); fullSync(true) } })
         .catch((e) => setToast((e as Error).message))
@@ -51,6 +81,7 @@ export function App() {
   const select = (k: string) => { go(k); setNavOpen(false) }
   const relogin = (a: Account) => {
     setSettings(false)
+    if (nc) { location.assign(loginUrl(nc)); return }
     setAddAccount({ server: a.server, user: a.userId, mode: a.authType === 'oauth' ? 'oauth' : 'token' })
   }
 
@@ -60,7 +91,9 @@ export function App() {
         <button class="header-btn menu-toggle" onClick={() => setNavOpen((o) => !o)} aria-label="選單" aria-expanded={navOpen}>
           <Icon name="menu" />
         </button>
-        <div class="brand"><Icon name="table" size={24} /><span>Tables</span></div>
+        {nc
+          ? <a class="brand" href={nc.home} title="回到 Nextcloud"><Icon name="table" size={24} /><span>Tables</span></a>
+          : <div class="brand"><Icon name="table" size={24} /><span>Tables</span></div>}
         <div class="title">{node ? `${node.emoji ?? ''} ${node.title}` : ''}</div>
         {!online && <span class="header-btn" title="離線中" role="img" aria-label="離線中"><Icon name="cloud-off" /></span>}
         <button class={`header-btn${anyRunning ? ' spin' : ''}`} onClick={() => setSettings(true)} aria-label="同步狀態">
@@ -75,7 +108,7 @@ export function App() {
             open={navOpen} onClose={() => setNavOpen(false)} />
         )}
         <main id="app-content">
-          {accounts && accounts.length === 0 ? (
+          {accounts && accounts.length === 0 && isNextcloudBuild ? <NcWelcome /> : accounts && accounts.length === 0 ? (
             <div class="empty">
               <Icon name="table" size={64} />
               <h2>歡迎使用 Tables 用戶端</h2>
@@ -94,7 +127,7 @@ export function App() {
           )}
         </main>
       </div>
-      {addAccount && <AccountDialog initial={addAccount} onClose={() => { setAddAccount(null); fullSync(true) }} />}
+      {!isNextcloudBuild && addAccount && <AccountDialog initial={addAccount} onClose={() => { setAddAccount(null); fullSync(true) }} />}
       {settings && accounts && (
         <Settings accounts={accounts} nodes={nodes} ops={ops} onClose={() => setSettings(false)} onRelogin={relogin}
           updateReady={updateReady} onUpdate={() => window.dispatchEvent(new Event('nct-apply-update'))} />

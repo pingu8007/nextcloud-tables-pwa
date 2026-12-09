@@ -2,3 +2,5 @@ node_modules
 dist
 *.log
 dist-demo
+nextcloud-app/static
+build/

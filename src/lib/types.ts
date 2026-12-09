@@ -1,7 +1,7 @@
 // Shared domain types. Field names follow the Nextcloud Tables API v1 responses
 // (see lib/ResponseDefinitions.php in nextcloud/tables).
 
-export type AuthType = 'oauth' | 'apppassword'
+export type AuthType = 'oauth' | 'apppassword' | 'session'
 
 export interface Account {
   id: string // `${userId}@${normalizedServer}`
@@ -9,7 +9,7 @@ export interface Account {
   userId: string
   displayName: string
   authType: AuthType
-  /** app password, or OAuth access token */
+  /** app password, or OAuth access token; empty for 'session' (Nextcloud app build) */
   secret: string
   /** OAuth only */
   refreshToken?: string

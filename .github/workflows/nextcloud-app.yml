@@ -1,0 +1,34 @@
+name: Nextcloud app package
+
+# Builds the tables_offline Nextcloud app (nextcloud-app/ + the client built in
+# "nextcloud" mode) and uploads the installable tarball as a workflow artifact.
+
+on:
+  push:
+    branches: ['**']
+    paths-ignore: ['**.md']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - name: Lint PHP
+        run: find nextcloud-app -name '*.php' -print0 | xargs -0 -n1 php -l
+      - run: npm run package:nextcloud
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tables_offline
+          path: build/*.tar.gz
+          retention-days: 30

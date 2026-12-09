@@ -1,6 +1,6 @@
 // Sync engine: push queued edits, refresh navigation, pull rows of selected nodes.
 // Runs in windows and in the service worker; one sync per account at a time (Web Locks).
-import { HttpError, NetworkError, isAuthError, tableToNode, toStoredRow, viewToNode, type ApiRow, type ApiTable, type ApiView } from './api'
+import { HttpError, NetworkError, isAuthError, rawRequest, tableToNode, toStoredRow, viewToNode, type ApiRow, type ApiTable, type ApiView } from './api'
 import { clientFor, markAuthError } from './auth'
 import { emit } from './bus'
 import {
@@ -43,6 +43,7 @@ export async function syncAccount(accId: string, opts: SyncOptions): Promise<voi
     if (!acc || acc.authError) return
     emit({ type: 'sync', acc: acc.id, running: true })
     try {
+      if (acc.authType === 'session') await assertSessionUser(acc)
       const pushed = await pushOutbox(acc)
       if (!opts.pushOnly) {
         if (opts.nav) await refreshNav(acc)
@@ -66,12 +67,22 @@ export async function syncAccount(accId: string, opts: SyncOptions): Promise<voi
       again = (await getOpsForAccount(acc.id)).some((o) => o.status === 'pending')
     } catch (e) {
       const msg = describeError(e)
-      if (isAuthError(e)) await markAuthError(acc, '認證失敗，請重新登入')
+      if (isAuthError(e)) await markAuthError(acc, acc.authType === 'session' ? 'Nextcloud 登入已失效，請重新登入' : '認證失敗，請重新登入')
       emit({ type: 'sync', acc: acc.id, running: false, error: msg })
       throw e
     }
   })
   if (again) await syncAccount(accId, { pushOnly: true })
+}
+
+/**
+ * Nextcloud app build: cookies decide who the request runs as. Make sure that is
+ * still the account whose data and queued edits we are about to sync.
+ */
+async function assertSessionUser(acc: Account) {
+  const r = await rawRequest(acc.server, '', '', '/ocs/v2.php/cloud/user?format=json', { timeoutMs: 15000 }, {}, true) as
+    { ocs: { data: { id: string } } }
+  if (r.ocs.data.id !== acc.userId) throw new HttpError(401, `logged in as another user (${r.ocs.data.id})`)
 }
 
 export function describeError(e: unknown): string {

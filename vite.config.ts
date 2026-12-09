@@ -41,7 +41,7 @@ function walk(dir: string): string[] {
 }
 
 /** Bundle src/sw.ts after the app build and inject the precache list + version hash. */
-function serviceWorker(): Plugin {
+function serviceWorker(nextcloud: boolean): Plugin {
   let outDir = 'dist'
   return {
     name: 'service-worker',
@@ -51,9 +51,11 @@ function serviceWorker(): Plugin {
       const files = walk(outDir)
         .map((f) => relative(outDir, f).split('\\').join('/'))
         .filter((f) => f !== 'sw.js' && f !== '_headers' && !f.endsWith('.map') && f !== 'icon-512.png' && f !== 'icon-maskable-512.png')
+        // Nextcloud app: the page comes from the app route (cached by the SW itself), the manifest from theming
+        .filter((f) => !nextcloud || (f !== 'index.html' && f !== 'manifest.webmanifest'))
       const hash = createHash('sha256')
       for (const f of files.sort()) hash.update(f).update(readFileSync(join(outDir, f)))
-      const precache = ['./', ...files.map((f) => `./${f}`)]
+      const precache = files // relative to the asset base (PWA: the SW scope)
       await esbuild({
         entryPoints: ['src/sw.ts'],
         bundle: true,
@@ -72,13 +74,20 @@ function serviceWorker(): Plugin {
 
 export default defineConfig(({ mode }) => ({
   base: './',
+  // mode "nextcloud": client for the tables_offline Nextcloud app (see nextcloud-app/)
   esbuild: { jsx: 'automatic', jsxImportSource: 'preact' },
   build: {
     target: 'es2020',
     sourcemap: false,
-    modulePreload: { polyfill: false },
+    // Nextcloud adds a nonce to <script> tags only; preload links would need one too
+    modulePreload: mode === 'nextcloud' ? false : { polyfill: false },
+    ...(mode === 'nextcloud' ? { outDir: 'nextcloud-app/static', emptyOutDir: true } : {}),
     assetsInlineLimit: 0,
   },
   worker: { format: 'es' },
-  plugins: [csp(mode === 'demo'), ...(mode === 'demo' ? [] : [serviceWorker()])],
+  plugins: [
+    // Nextcloud sends its own CSP header (with nonces); no meta policy there
+    ...(mode === 'nextcloud' ? [] : [csp(mode === 'demo')]),
+    ...(mode === 'demo' ? [] : [serviceWorker(mode === 'nextcloud')]),
+  ],
 }))

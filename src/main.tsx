@@ -2,14 +2,29 @@ import { render } from 'preact'
 import { App } from './ui/app'
 import './styles.css'
 
+import { bootstrapSession, isNextcloudBuild, ncConfig, setSessionState } from './nextcloud'
+import { fullSync } from './ui/scheduler'
+
+const nc = isNextcloudBuild ? ncConfig() : null
 const start = () => render(<App />, document.getElementById('app')!)
 if (import.meta.env.VITE_DEMO) import('./demo').then((d) => d.setupDemo()).finally(start)
 else start()
 
+// Nextcloud app build: render cached data at once, confirm the logged-in user in the background
+if (nc) {
+  const check = () => bootstrapSession(nc)
+    .then((s) => { setSessionState(s); if (s === 'ok') fullSync(true) })
+    .catch(() => setSessionState('offline'))
+  check()
+  addEventListener('online', check)
+}
+
 async function registerSW() {
   if (!('serviceWorker' in navigator) || !import.meta.env.PROD || import.meta.env.VITE_DEMO) return
   const hadController = !!navigator.serviceWorker.controller
-  const reg = await navigator.serviceWorker.register('./sw.js', { scope: './' })
+  const reg = nc
+    ? await navigator.serviceWorker.register(nc.sw, { scope: nc.shell })
+    : await navigator.serviceWorker.register('./sw.js', { scope: './' })
   const notify = () => {
     (window as Window & { __nctUpdateReady?: boolean }).__nctUpdateReady = true
     window.dispatchEvent(new Event('nct-update-ready'))

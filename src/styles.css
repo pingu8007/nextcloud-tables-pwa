@@ -74,11 +74,12 @@ a { color: var(--color-primary); }
   padding: 0 4px;
   padding-top: env(safe-area-inset-top);
   height: calc(var(--header-height) + env(safe-area-inset-top));
-  background: var(--color-primary) linear-gradient(40deg, #0082c9 0%, #1a9ee0 100%);
+  /* follows the Nextcloud theming colour in the app build (set on :root at start) */
+  background: var(--color-primary) linear-gradient(40deg, var(--color-primary) 0%, color-mix(in srgb, var(--color-primary) 82%, #fff) 100%);
   color: var(--color-primary-text);
   z-index: 20;
 }
-#header .brand { display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: 17px; padding: 0 8px; white-space: nowrap; }
+#header .brand { color: inherit; text-decoration: none; display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: 17px; padding: 0 8px; white-space: nowrap; }
 #header .brand .logo { width: 28px; height: 28px; border-radius: 50%; border: 2.5px solid #fff; position: relative; }
 #header .brand .logo::after { content: ''; position: absolute; inset: 5px; border-radius: 50%; background: #fff; }
 #header .title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; opacity: .92; }
@@ -138,6 +139,7 @@ a { color: var(--color-primary); }
   border-radius: var(--border-radius-pill);
   cursor: pointer; user-select: none; border: 0; background: transparent; width: 100%; text-align: left;
 }
+.nav-item { color: inherit; text-decoration: none; }
 .nav-item:hover, .nav-item:focus-visible { background: var(--color-background-hover); outline: none; }
 .nav-item.active { background: var(--color-primary-light); font-weight: 600; }
 .nav-item.child { padding-left: 34px; min-height: 38px; }
