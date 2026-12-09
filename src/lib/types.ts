@@ -137,7 +137,7 @@ export type CellValue =
   | UserGroupValue[]
   | unknown
 
-/** Server state of a row. Local edits live in the outbox and are overlaid. */
+/** Server state of a row (edits are sent to the server and the answer is cached). */
 export interface StoredRow {
   k: string // `${acc}|${tableId}|${rowId}`
   acc: string

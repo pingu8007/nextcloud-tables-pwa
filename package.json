@@ -2,7 +2,7 @@
   "name": "nextcloud-tables-pwa",
   "version": "0.1.0",
   "private": true,
-  "description": "Offline-first PWA client for Nextcloud Tables",
+  "description": "PWA client for Nextcloud Tables that works offline for viewing",
   "homepage": "https://pingu8007.github.io/nextcloud-tables-pwa/",
   "repository": {
     "type": "git",

@@ -1,7 +1,7 @@
 {
   "name": "Tables for Nextcloud",
   "short_name": "Tables",
-  "description": "Nextcloud Tables 的離線優先 PWA 用戶端",
+  "description": "Nextcloud Tables 的 PWA 用戶端，可離線檢視",
   "lang": "zh-Hant-TW",
   "start_url": "./",
   "scope": "./",

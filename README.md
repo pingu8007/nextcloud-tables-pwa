@@ -6,8 +6,9 @@
 > messages. It has been tested against a local Nextcloud test server, not yet
 > in production use: review before use. See [AI disclosure](#ai-disclosure).
 
-An offline-first PWA client for [Nextcloud Tables][tables]. It is a static
-site, deployed to GitHub Pages at <https://pingu8007.github.io/nextcloud-tables-pwa/>.
+A PWA client for [Nextcloud Tables][tables] that works offline for viewing
+(editing needs a connection). It is a static site, deployed to GitHub Pages at
+<https://pingu8007.github.io/nextcloud-tables-pwa/>.
 
 - Several servers and accounts at once: OAuth 2.0 (authorization code +
   refresh token) or app password
@@ -62,10 +63,10 @@ The normal build contains none of this code.
 ## Nextcloud app (`tables_pwa`)
 
 The same client can be installed into Nextcloud as an app, with the app id
-`tables_pwa` (app ids allow only lowercase letters, digits and underscores). It then runs on
-Nextcloud's own origin as a standalone full-screen page (no Nextcloud header
-or core scripts, to stay light and to start offline), opened from the app
-menu as *Tables Offline*.
+`tables_pwa` (app ids allow only lowercase letters, digits and underscores).
+It then runs on Nextcloud's own origin as a standalone full-screen page (no
+Nextcloud header or core scripts, to stay light and to start offline), opened
+from the app menu as *Tables Offline*.
 
 Differences from the standalone PWA:
 

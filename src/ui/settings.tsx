@@ -38,7 +38,6 @@ export function Settings({ accounts, onClose, onRelogin, updateReady, onUpdate }
 
   const bgSupport = [
     'serviceWorker' in navigator ? 'Service Worker ✓' : 'Service Worker ✗',
-    'SyncManager' in self ? 'Background Sync ✓' : 'Background Sync ✗（僅於開啟時同步）',
     'PeriodicSyncManager' in self ? 'Periodic Sync ✓（需安裝為 App）' : 'Periodic Sync ✗',
   ]
 
@@ -109,7 +108,7 @@ export function Settings({ accounts, onClose, onRelogin, updateReady, onUpdate }
 
       <div class="section-title">背景同步支援</div>
       <p class="hint">{bgSupport.join('・')}</p>
-      <p class="hint">釘選（圖釘）的表格與檢視會在背景更新；其餘僅在開啟時更新。省流量模式下背景只上傳變更。</p>
+      <p class="hint">釘選（圖釘）的表格與檢視會在背景更新；其餘僅在開啟時更新。省流量模式下不在背景下載。編輯需要連線。</p>
     </Modal>
   )
 }

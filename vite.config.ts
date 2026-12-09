@@ -26,7 +26,7 @@ function csp(demo: boolean): Plugin {
     transformIndexHtml: (html) => {
       html = html.replace('<meta charset="utf-8" />', `<meta charset="utf-8" />\n    <meta http-equiv="Content-Security-Policy" content="${CSP}" />`)
       if (demo) {
-        html = html.replace('<title>Tables</title>', '<title>Tables for Nextcloud 示範</title>\n    <meta name="claude:search" content="Nextcloud Tables 離線優先 PWA 用戶端的示範版，以瀏覽器內模擬的伺服器運作。可瀏覽表格與檢視、篩選排序、編輯列，並模擬離線與同步衝突。經典 Nextcloud 藍色頂欄介面，類似試算表或資料庫檢視器。" />')
+        html = html.replace('<title>Tables</title>', '<title>Tables for Nextcloud 示範</title>\n    <meta name="claude:search" content="Nextcloud Tables 離線優先 PWA 用戶端的示範版，以瀏覽器內模擬的伺服器運作。可瀏覽表格與檢視、篩選排序，連線時可編輯列，並可模擬離線與他人修改。經典 Nextcloud 藍色頂欄介面，類似試算表或資料庫檢視器。" />')
       }
       return html
     },
