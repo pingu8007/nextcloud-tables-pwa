@@ -28,13 +28,24 @@ export function useNodes(accounts: Account[] | null): Record<string, NodeMeta[]>
   return map
 }
 
-export interface SyncState { running: boolean; error?: string; progress?: string; at?: number }
+export interface SyncState {
+  running: boolean; error?: string; progress?: string; at?: number
+  /** The last sync could not reach the server, though the browser may report a connection. */
+  unreachable?: boolean
+}
 
 export function useSyncState(): Record<string, SyncState> {
   const [s, set] = useState<Record<string, SyncState>>({})
   useBus((e) => {
     if (e.type !== 'sync') return
-    set((m) => ({ ...m, [e.acc]: { running: e.running, error: e.error, progress: e.progress, at: e.running ? m[e.acc]?.at : Date.now() } }))
+    set((m) => ({
+      ...m,
+      [e.acc]: {
+        running: e.running, error: e.error, progress: e.progress,
+        at: e.running ? m[e.acc]?.at : Date.now(),
+        unreachable: e.running ? m[e.acc]?.unreachable : !!e.unreachable,
+      },
+    }))
   })
   return s
 }

@@ -283,7 +283,10 @@ view, and a user who can only see the view cannot open, change or delete it
 again (checked against Tables 2.5.0). The Tables web interface checks
 membership after an edit with an internal endpoint that has no CORS; instead
 of reproducing that, edits are left to tables. A table is also read-only
-without any edit permission, and everything is read-only offline. The header
+without any edit permission, and everything is read-only offline. The browser
+can report a connection while the server is unreachable (Wi-Fi without
+internet, a VPN down, the server down), so an account whose last sync could
+not reach its server is also read-only until a sync succeeds. The header
 then shows a 唯讀 badge; tapping it explains why.
 
 **Downloads.** Rows are downloaded in pages of 500 that overlap by one row.

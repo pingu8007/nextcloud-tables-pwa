@@ -90,7 +90,7 @@ export function App() {
     setAddAccount({ server: a.server, user: a.userId, mode: a.authType === 'oauth' ? 'oauth' : 'token' })
   }
 
-  const roReasons = node && !ncLocked ? readOnlyReasons(node, online) : []
+  const roReasons = node && !ncLocked ? readOnlyReasons(node, online, sync[node.acc]?.unreachable) : []
 
   return (
     <>

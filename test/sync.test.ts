@@ -2,6 +2,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 // @ts-expect-error plain JS test helper
 import { createState, startMockServer } from './mock-server.mjs'
 import { NetworkError } from '../src/lib/api'
+import { on, type BusEvent } from '../src/lib/bus'
 import { loginWithAppPassword } from '../src/lib/auth'
 import { get, getColumns, getMembership, getNode, getNodes, getTableRows, nodeKey, patchAccount, rowKey } from '../src/lib/db'
 import { createRow, deleteRow, updateRow } from '../src/lib/edit'
@@ -141,6 +142,22 @@ describe('online editing', () => {
     await expect(updateRow(a, t, await cols(t.key), 50, { 1: 'x' })).rejects.toBeInstanceOf(NetworkError)
     expect((await get<StoredRow>('rows', rowKey(acc.id, 1, 50)))!.cells[1]).toBe(before.cells[1])
     await patchAccount(acc.id, { server: srv.url })
+  })
+
+  it('a sync that cannot reach the server reports it, and a later sync clears it', async () => {
+    const events: BusEvent[] = []
+    const off = on((e) => { if (e.type === 'sync' && e.acc === acc.id && !e.running) events.push(e) })
+    try {
+      await patchAccount(acc.id, { server: 'http://127.0.0.1:1' })
+      await expect(syncAccount(acc.id, { pull: [nodeKey(acc.id, 'table', 1)] })).rejects.toBeInstanceOf(NetworkError)
+      expect(events.at(-1)).toMatchObject({ unreachable: true, error: '無法連線到伺服器' })
+      await patchAccount(acc.id, { server: srv.url })
+      await syncAccount(acc.id, { pull: [nodeKey(acc.id, 'table', 1)] })
+      expect(events.at(-1)!.type === 'sync' && events.at(-1)!.unreachable).toBeFalsy()
+    } finally {
+      off()
+      await patchAccount(acc.id, { server: srv.url })
+    }
   })
 })
 

@@ -64,7 +64,7 @@ export async function syncAccount(accId: string, opts: SyncOptions): Promise<voi
     } catch (e) {
       const msg = describeError(e)
       if (isAuthError(e)) await markAuthError(acc, acc.authType === 'session' ? 'Nextcloud 登入已失效，請重新登入' : '認證失敗，請重新登入')
-      emit({ type: 'sync', acc: acc.id, running: false, error: msg })
+      emit({ type: 'sync', acc: acc.id, running: false, error: msg, unreachable: e instanceof NetworkError })
       throw e
     }
   })

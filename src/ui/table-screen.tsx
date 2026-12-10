@@ -265,7 +265,8 @@ export function TableScreen({ acc, node, sync, online }: { acc: Account; node: N
           <Icon name="sort" size={18} /><span class="hide-sm">排序</span>{(query?.sort.length ?? 0) > 0 && <span class="count">{query!.sort.length}</span>}
         </button>
         {canCreate && result && result.columns.length > 0 && (
-          <button class="btn primary" onClick={() => setEditing('new')} disabled={!online} title={online ? undefined : '離線時無法編輯'}>
+          <button class="btn primary" onClick={() => setEditing('new')} disabled={!online || sync?.unreachable}
+            title={!online ? '離線時無法編輯' : sync?.unreachable ? '無法連線到伺服器' : undefined}>
             <Icon name="plus" size={18} />新增
           </button>
         )}
@@ -331,7 +332,7 @@ export function TableScreen({ acc, node, sync, online }: { acc: Account; node: N
       )}
       {editing && result && (
         <RowEditor acc={acc} node={node} columns={result.columns} row={editing === 'new' ? null : editing}
-          canUpdate={canUpdate} canDelete={canDelete} online={online} onClose={() => setEditing(null)} />
+          canUpdate={canUpdate} canDelete={canDelete} online={online} unreachable={sync?.unreachable} onClose={() => setEditing(null)} />
       )}
     </>
   )

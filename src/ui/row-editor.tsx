@@ -113,7 +113,7 @@ function Field({ c, value, readonly, error, onChange }: {
   )
 }
 
-export function RowEditor({ acc, node, columns, row, canUpdate, canDelete, online, onClose }: {
+export function RowEditor({ acc, node, columns, row, canUpdate, canDelete, online, unreachable = false, onClose }: {
   acc: Account
   node: NodeMeta
   columns: Column[]
@@ -121,9 +121,12 @@ export function RowEditor({ acc, node, columns, row, canUpdate, canDelete, onlin
   canUpdate: boolean
   canDelete: boolean
   online: boolean
+  /** the last sync could not reach the server */
+  unreachable?: boolean
   onClose: () => void
 }) {
   const isNew = row === null
+  const connected = online && !unreachable
   const [values, setValues] = useState<Record<number, CellValue>>(() => {
     const v: Record<number, CellValue> = {}
     for (const c of columns) v[c.id] = isNew ? defaultValue(c) : row!.cells[c.id] ?? null
@@ -136,7 +139,7 @@ export function RowEditor({ acc, node, columns, row, canUpdate, canDelete, onlin
 
   const readonlyOf = (c: Column) =>
     READONLY_KINDS.has(kindOf(c)) || !!c.viewColumnInformation?.readonly ||
-    !!node.columnSettings?.find((s) => s.columnId === c.id)?.readonly || (!isNew && !canUpdate) || !online
+    !!node.columnSettings?.find((s) => s.columnId === c.id)?.readonly || (!isNew && !canUpdate) || !connected
 
   /** Edits go to the server right away; on failure the dialog stays open with the input intact. */
   const run = async (fn: () => Promise<unknown>) => {
@@ -179,12 +182,12 @@ export function RowEditor({ acc, node, columns, row, canUpdate, canDelete, onlin
     return run(() => updateRow(acc, node, columns, row!.id, changed))
   }
 
-  const editable = (isNew || canUpdate) && online
+  const editable = (isNew || canUpdate) && connected
 
   return (
     <Modal title={isNew ? '新增列' : `編輯列 #${row!.id}`} onClose={onClose} footer={
       <>
-        {!isNew && canDelete && online && (confirmDelete
+        {!isNew && canDelete && connected && (confirmDelete
           ? <><span class="error-text">確定刪除？</span><button class="btn danger" disabled={busy} onClick={() => run(() => deleteRow(acc, node, row!.id))}>刪除</button><button class="btn" onClick={() => setConfirmDelete(false)}>取消</button></>
           : <button class="btn danger" onClick={() => setConfirmDelete(true)}>刪除</button>)}
         <span class="spacer" />
@@ -193,7 +196,7 @@ export function RowEditor({ acc, node, columns, row, canUpdate, canDelete, onlin
       </>
     }>
       {saveError && <div class="notice error" role="alert">{saveError}</div>}
-      {!editable && (readOnlyReasons(node, online)[0] ? readOnlyReasons(node, online) : ['你對這個表格沒有修改權限，只能檢視。'])
+      {!editable && (readOnlyReasons(node, online, unreachable)[0] ? readOnlyReasons(node, online, unreachable) : ['你對這個表格沒有修改權限，只能檢視。'])
         .map((r) => <div class="notice" key={r}>{r}</div>)}
       <form onSubmit={(e) => { e.preventDefault(); save() }}>
         {columns.map((c) => (

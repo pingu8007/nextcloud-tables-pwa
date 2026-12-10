@@ -6,7 +6,7 @@ import type { NodeMeta } from '../lib/types'
  * Views are always read-only here: a row added or changed in a view can fall outside the
  * view's filter and vanish, and a user without access to the table cannot reach it again.
  */
-export function readOnlyReasons(node: NodeMeta, online: boolean): string[] {
+export function readOnlyReasons(node: NodeMeta, online: boolean, unreachable = false): string[] {
   const reasons: string[] = []
   const p = node.permissions
   if (node.type === 'view') {
@@ -15,5 +15,6 @@ export function readOnlyReasons(node: NodeMeta, online: boolean): string[] {
     reasons.push('你對這個表格沒有編輯權限，只能檢視。需要編輯時，請聯絡表格擁有者。')
   }
   if (!online) reasons.push('目前離線。離線時只能檢視，連線後即可編輯。')
+  else if (unreachable) reasons.push('目前無法連線到伺服器，只能檢視。恢復連線後即可編輯，可按「立即同步」再試一次。')
   return reasons
 }
