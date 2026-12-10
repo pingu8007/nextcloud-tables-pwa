@@ -202,7 +202,8 @@ export function TableScreen({ acc, node, sync, online }: { acc: Account; node: N
   const frozenClass = (ci: number) =>
     (ci === 0 ? ' first' : '') + (ci < frozen ? ' frozen' : '') + (ci === frozen - 1 ? ' frozen-last' : '')
 
-  const perm = node.permissions
+  // views are read-only (see read-only.ts)
+  const perm = node.type === 'view' ? { create: false, update: false, delete: false } : node.permissions
   const canCreate = !perm || perm.create
   const canUpdate = !perm || perm.update
   const canDelete = !perm || perm.delete

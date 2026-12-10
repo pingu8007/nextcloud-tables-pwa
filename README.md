@@ -12,8 +12,8 @@ A PWA client for [Nextcloud Tables][tables] that works offline for viewing
 
 - Several servers and accounts at once: OAuth 2.0 (authorization code +
   refresh token) or app password
-- Tables and views: browse, add, edit and delete rows (editing needs a
-  connection)
+- Tables and views: browse both; add, edit and delete rows in tables
+  (needs a connection). Views are read-only
 - Offline viewing; filtering (AND/OR groups, magic values such as `@me` and
   `@datetime-date-today`), multi-column sorting and search keep working
   offline
@@ -277,6 +277,15 @@ merges them into the row: concurrent changes to other columns are kept, and
 for the same column the last write wins. If the request fails, the dialog
 stays open with the input intact.
 
+**Read-only.** Views are always read-only. A row added or changed in a view
+can fall outside the view's filter: the server accepts it, but it leaves the
+view, and a user who can only see the view cannot open, change or delete it
+again (checked against Tables 2.5.0). The Tables web interface checks
+membership after an edit with an internal endpoint that has no CORS; instead
+of reproducing that, edits are left to tables. A table is also read-only
+without any edit permission, and everything is read-only offline. The header
+then shows a 唯讀 badge; tapping it explains why.
+
 **Downloads.** Rows are downloaded in pages of 500 that overlap by one row.
 If the overlap does not match, rows moved between requests (for example,
 deleted on the server); that download then deletes nothing locally, and the
@@ -313,6 +322,8 @@ locally and work offline.
   does not share storage with the app. Use an app password on iOS, or log in
   with OAuth in Safari before adding the app to the home screen.
 - Editing needs a connection; offline, rows open read-only.
+- Views are read-only; edit rows in the table, or in the Nextcloud web
+  interface.
 - Safari and Firefox do not support Periodic Background Sync; pinned items
   refresh when the app is opened.
 - Editing columns or table structure, import/export and Contexts are not

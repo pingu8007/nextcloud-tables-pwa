@@ -55,7 +55,7 @@ with sync_playwright() as p:
     except Exception:
         page.screenshot(path=OUT + 'nc-offline-fail.png'); print('offline body:', page.inner_text('body')[:300].replace('\n',' | ')); print(errs[-6:]); raise
     page.click('.grid-row:not(.head) >> nth=0')
-    page.wait_for_selector('.modal .notice:has-text("離線中")')
+    page.wait_for_selector('.modal .notice:has-text("目前離線")')
     offline_readonly = page.locator('.modal footer button:has-text("儲存")').count() == 0
     print('offline read-only:', offline_readonly)
     page.screenshot(path=OUT + 'nc-03-offline-readonly.png')

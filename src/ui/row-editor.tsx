@@ -7,6 +7,7 @@ import {
   checkValue, defaultValue, display, kindOf, normalizeLocal, sameValue, validate,
 } from '../lib/values'
 import { Modal } from './modal'
+import { readOnlyReasons } from './read-only'
 
 const READONLY_KINDS = new Set(['usergroup', 'relation', 'unknown'])
 
@@ -192,8 +193,8 @@ export function RowEditor({ acc, node, columns, row, canUpdate, canDelete, onlin
       </>
     }>
       {saveError && <div class="notice error" role="alert">{saveError}</div>}
-      {!online && <div class="notice">離線中，只能檢視。連線後即可編輯。</div>}
-      {online && !isNew && !canUpdate && <div class="notice">你對此{node.type === 'view' ? '檢視' : '表格'}沒有編輯權限。</div>}
+      {!editable && (readOnlyReasons(node, online)[0] ? readOnlyReasons(node, online) : ['你對這個表格沒有修改權限，只能檢視。'])
+        .map((r) => <div class="notice" key={r}>{r}</div>)}
       <form onSubmit={(e) => { e.preventDefault(); save() }}>
         {columns.map((c) => (
           <Field key={c.id} c={c} value={values[c.id]} readonly={readonlyOf(c)} error={errors[c.id] ?? null}

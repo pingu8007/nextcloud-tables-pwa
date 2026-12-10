@@ -3,7 +3,9 @@ import { completeOAuth } from '../lib/auth'
 import type { Account } from '../lib/types'
 import { AccountDialog } from './account-dialog'
 import { Icon } from './icons'
+import { Modal } from './modal'
 import { Navigation } from './nav'
+import { readOnlyReasons } from './read-only'
 import { fullSync, startScheduler } from './scheduler'
 import { Settings } from './settings'
 import { useAccounts, useNodes, useOnline, useRoute, useSyncState } from './store'
@@ -47,6 +49,7 @@ export function App() {
   const [navOpen, setNavOpen] = useState(false)
   const [addAccount, setAddAccount] = useState<null | { server?: string; user?: string; mode?: 'oauth' | 'token' }>(null)
   const [settings, setSettings] = useState(false)
+  const [roInfo, setRoInfo] = useState(false)
   const [toast, setToast] = useState<string | null>(null)
   const [updateReady, setUpdateReady] = useState(false)
 
@@ -87,6 +90,8 @@ export function App() {
     setAddAccount({ server: a.server, user: a.userId, mode: a.authType === 'oauth' ? 'oauth' : 'token' })
   }
 
+  const roReasons = node && !ncLocked ? readOnlyReasons(node, online) : []
+
   return (
     <>
       <header id="header">
@@ -96,7 +101,14 @@ export function App() {
         {nc
           ? <a class="brand" href={nc.home} title="回到 Nextcloud"><Icon name="table" size={24} /><span>Tables</span></a>
           : <div class="brand"><Icon name="table" size={24} /><span>Tables</span></div>}
-        <div class="title">{node && !ncLocked ? `${node.emoji ?? ''} ${node.title}` : ''}</div>
+        <div class="title">
+          {node && !ncLocked && <span class="title-text">{`${node.emoji ?? ''} ${node.title}`}</span>}
+          {roReasons.length > 0 && (
+            <button class="ro-badge" onClick={() => setRoInfo(true)} aria-haspopup="dialog" title="為什麼只能檢視？">
+              <Icon name="lock" size={14} />唯讀
+            </button>
+          )}
+        </div>
         {!online && <span class="header-btn" title="離線中" role="img" aria-label="離線中"><Icon name="cloud-off" /></span>}
         <button class={`header-btn${anyRunning ? ' spin' : ''}`} onClick={() => setSettings(true)} aria-label="同步狀態">
           <Icon name={authProblems > 0 ? 'alert' : 'refresh'} />
@@ -130,6 +142,12 @@ export function App() {
         </main>
       </div>
       {!isNextcloudBuild && addAccount && <AccountDialog initial={addAccount} onClose={() => { setAddAccount(null); fullSync(true) }} />}
+      {roInfo && roReasons.length > 0 && (
+        <Modal title="只能檢視" onClose={() => setRoInfo(false)}
+          footer={<button class="btn primary" onClick={() => setRoInfo(false)}>知道了</button>}>
+          {roReasons.map((r) => <p key={r}>{r}</p>)}
+        </Modal>
+      )}
       {settings && accounts && (
         <Settings accounts={accounts} onClose={() => setSettings(false)} onRelogin={relogin}
           updateReady={updateReady} onUpdate={() => window.dispatchEvent(new Event('nct-apply-update'))} />

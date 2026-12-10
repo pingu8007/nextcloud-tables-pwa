@@ -2,6 +2,9 @@
 // no offline queue. Offline use is for viewing. The cache is updated from the server's
 // answer, so it always holds server state.
 //
+// Only tables are edited. Views are read-only: a row added or changed in a view can fall
+// outside the view's filter, and a user without access to the table cannot reach it again.
+//
 // Only changed cells are sent, and the server merges them into the row: concurrent
 // edits of other columns are kept; for the same column the last write wins.
 import { HttpError, toStoredRow, type ApiRow } from './api'
@@ -22,55 +25,45 @@ function apiData(columns: Column[], cells: Record<number, CellValue>) {
   return data
 }
 
-const viewIdOf = (node: NodeMeta) => (node.type === 'view' ? node.id : undefined)
-
-/**
- * Store the server's row. A view's answer may carry only the view's columns: cells of
- * other columns are kept, cells of `columns` missing from the answer were cleared.
- */
-async function storeRow(acc: string, r: ApiRow, columns: Column[], addToView?: string): Promise<StoredRow> {
+/** Store the server's row: cells of `columns` missing from the answer were cleared, others are kept. */
+async function storeRow(acc: string, r: ApiRow, columns: Column[]): Promise<StoredRow> {
   const fresh = toStoredRow(acc, r)
   const answered = new Set(columns.map((c) => c.id))
-  return tx(['rows', 'members'], 'readwrite', async (t) => {
+  return tx('rows', 'readwrite', async (t) => {
     const rows = t.objectStore('rows')
     const prev = await reqP(rows.get(fresh.k) as IDBRequest<StoredRow | undefined>)
     if (prev) fresh.cells = mergeCells(prev.cells, fresh.cells, answered)
     rows.put(fresh)
-    if (addToView) {
-      const m = await reqP(t.objectStore('members').get(addToView) as IDBRequest<ViewMembership | undefined>)
-      if (m && !m.rowIds.includes(fresh.id)) { m.rowIds.push(fresh.id); t.objectStore('members').put(m) }
-    }
     return fresh
   })
 }
 
-async function before(acc: Account) {
+async function before(acc: Account, node: NodeMeta) {
+  if (node.type !== 'table') throw new Error('views are read-only')
   // Nextcloud app build: never write with another user's session
   if (acc.authType === 'session') await assertSessionUser(acc)
 }
 
 export async function createRow(acc: Account, node: NodeMeta, columns: Column[], cells: Record<number, CellValue>): Promise<StoredRow> {
-  await before(acc)
-  const api = clientFor(acc)
-  const data = apiData(columns, cells)
-  const r = node.type === 'view' ? await api.createRowInView(node.id, data) : await api.createRowInTable(node.tableId, data)
-  const row = await storeRow(acc.id, r, columns, node.type === 'view' ? node.key : undefined)
+  await before(acc, node)
+  const r = await clientFor(acc).createRowInTable(node.tableId, apiData(columns, cells))
+  const row = await storeRow(acc.id, r, columns)
   emit({ type: 'rows', acc: acc.id, tableId: node.tableId })
   return row
 }
 
 export async function updateRow(acc: Account, node: NodeMeta, columns: Column[], rowId: number, changed: Record<number, CellValue>): Promise<StoredRow> {
-  await before(acc)
-  const r = await clientFor(acc).updateRow(rowId, apiData(columns, changed), viewIdOf(node))
+  await before(acc, node)
+  const r = await clientFor(acc).updateRow(rowId, apiData(columns, changed))
   const row = await storeRow(acc.id, r, columns)
   emit({ type: 'rows', acc: acc.id, tableId: node.tableId })
   return row
 }
 
 export async function deleteRow(acc: Account, node: NodeMeta, rowId: number): Promise<void> {
-  await before(acc)
+  await before(acc, node)
   try {
-    await clientFor(acc).deleteRow(rowId, viewIdOf(node))
+    await clientFor(acc).deleteRow(rowId)
   } catch (e) {
     if (!(e instanceof HttpError && e.status === 404)) throw e // already gone: fine
   }

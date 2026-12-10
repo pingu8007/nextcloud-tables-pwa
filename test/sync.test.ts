@@ -111,11 +111,16 @@ describe('online editing', () => {
     expect(await get<StoredRow>('rows', rowKey(acc.id, 1, created.id))).toBeUndefined()
   })
 
-  it('a row created in a view joins the view and keeps the cache complete', async () => {
+  it('views are read-only; a row deleted in the table leaves its views', async () => {
+    const t = await tableNode()
     const v = await viewNode()
-    const created = await createRow(acc, v, await cols(v.key), { 1: '檢視中新增', 2: 2 })
+    await expect(createRow(acc, v, await cols(v.key), { 1: 'x' })).rejects.toThrow('read-only')
+    const created = await createRow(acc, t, await cols(t.key), { 1: '表格中新增', 2: 2 })
+    await syncAccount(acc.id, { pull: [v.key] })
     expect((await getMembership(v.key))!.rowIds).toContain(created.id)
-    await deleteRow(acc, v, created.id)
+    await expect(deleteRow(acc, v, created.id)).rejects.toThrow('read-only')
+    expect(srv.state.rows.find((r: { id: number }) => r.id === created.id)).toBeTruthy()
+    await deleteRow(acc, t, created.id)
     expect((await getMembership(v.key))!.rowIds).not.toContain(created.id)
   })
 

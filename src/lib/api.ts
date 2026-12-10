@@ -148,18 +148,11 @@ export class TablesClient {
   createRowInTable(tableId: number, data: Record<string, unknown>) {
     return this.req<ApiRow>(`${this.v1}/tables/${tableId}/rows`, { method: 'POST', body: { data } })
   }
-  createRowInView(viewId: number, data: Record<string, unknown>) {
-    return this.req<ApiRow>(`${this.v1}/views/${viewId}/rows`, { method: 'POST', body: { data } })
+  updateRow(rowId: number, data: Record<string, unknown>) {
+    return this.req<ApiRow>(`${this.v1}/rows/${rowId}`, { method: 'PUT', body: { data } })
   }
-  updateRow(rowId: number, data: Record<string, unknown>, viewId?: number) {
-    return this.req<ApiRow>(`${this.v1}/rows/${rowId}`, {
-      method: 'PUT',
-      body: viewId ? { data, viewId } : { data },
-    })
-  }
-  deleteRow(rowId: number, viewId?: number) {
-    const path = viewId ? `${this.v1}/views/${viewId}/rows/${rowId}` : `${this.v1}/rows/${rowId}`
-    return this.req<ApiRow>(path, { method: 'DELETE' })
+  deleteRow(rowId: number) {
+    return this.req<ApiRow>(`${this.v1}/rows/${rowId}`, { method: 'DELETE' })
   }
 
   /**
