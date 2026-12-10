@@ -14,6 +14,7 @@ import { setCurrentNode } from './scheduler'
 
 const ROW_H = 44
 const CHUNK = 100
+const SHRINK_MARGIN = 24 // px; smaller refits that would narrow a column are ignored
 const MAX_CHUNKS = 8
 /** blank rows after the last one, so floating buttons (ours, other libraries', extensions') don't cover it */
 const TAIL_ROWS = 2
@@ -54,8 +55,20 @@ export function TableScreen({ acc, node, sync, online }: { acc: Account; node: N
   const scheduleReload = () => {
     clearTimeout(reloadTimer.current)
     reloadTimer.current = setTimeout(async () => {
+      const seq = applied.current
       const r = await queryClient.send({ type: 'reload' })
-      if (r.type === 'result' && r.key === node.key) apply(r)
+      if (r.type !== 'result' || r.key !== node.key) return
+      // fetch the rows on screen before swapping, so they are never replaced by placeholders
+      const fresh = new Map<number, ViewRow[]>()
+      const { first, last } = visible.current
+      for (let c = Math.floor(first / CHUNK); c <= Math.floor(Math.max(first, last - 1) / CHUNK) && c * CHUNK < r.count; c++) {
+        const rr = await queryClient.send({ type: 'range', key: node.key, start: c * CHUNK, end: (c + 1) * CHUNK })
+        if (rr.type !== 'range') return // superseded: a newer reload or query follows
+        fresh.set(c, rr.rows)
+      }
+      // a search or filter was applied meanwhile, possibly on the old rows: start over
+      if (seq !== applied.current) return scheduleReload()
+      apply(r, fresh)
     }, 250)
   }
 
@@ -96,8 +109,10 @@ export function TableScreen({ acc, node, sync, online }: { acc: Account; node: N
     }
   }, [node.key])
 
-  const apply = (r: Result) => {
-    chunks.current.clear()
+  const applied = useRef(0)
+  const apply = (r: Result, prefetched?: Map<number, ViewRow[]>) => {
+    applied.current++
+    chunks.current = prefetched ?? new Map()
     loading.current.clear()
     setResult(r)
     setGen((g) => g + 1)
@@ -152,6 +167,8 @@ export function TableScreen({ acc, node, sync, online }: { acc: Account; node: N
   const count = result?.count ?? 0
   const first = Math.max(0, Math.floor(scroll.top / ROW_H) - 8)
   const last = Math.min(count, Math.ceil((scroll.top + scroll.height) / ROW_H) + 8)
+  const visible = useRef({ first, last })
+  visible.current = { first, last }
 
   // fetch missing chunks for the visible range
   useEffect(() => {
@@ -178,8 +195,17 @@ export function TableScreen({ acc, node, sync, online }: { acc: Account; node: N
   genRef.current = gen
 
   const columns = result?.columns ?? []
+  // Widths are refitted after every sync. To keep the grid still, a column grows when its
+  // content needs it but shrinks only by a clear margin.
+  const shown = useRef(new Map<number, number>())
   const fitted = result?.widths
-  const widths = useMemo(() => columns.map((c) => fitted?.[c.id] ?? columnWidth(c)), [columns, fitted])
+  const widths = useMemo(() => columns.map((c) => {
+    const next = fitted?.[c.id] ?? columnWidth(c)
+    const prev = shown.current.get(c.id)
+    const w = prev !== undefined && next < prev && prev - next < SHRINK_MARGIN ? prev : next
+    shown.current.set(c.id, w)
+    return w
+  }), [columns, fitted])
   const totalW = widths.reduce((a, b) => a + b, 0)
   // sticky offsets of the frozen columns; the requested count is reduced on narrow screens
   const { frozen, lefts } = useMemo(() => {
