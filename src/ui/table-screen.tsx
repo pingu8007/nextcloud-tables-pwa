@@ -73,7 +73,8 @@ export function TableScreen({ acc, node, sync, online }: { acc: Account; node: N
       setQuery(saved)
       setSearchText(saved.search)
       setFreeze((await getMeta<number>(`freeze:${node.key}`)) ?? 1)
-      const r = await queryClient.send({ type: 'open', key: node.key, query: saved, ctx })
+      const font = getComputedStyle(document.body).fontFamily
+      const r = await queryClient.send({ type: 'open', key: node.key, query: saved, ctx, font })
       if (!alive) return
       if (r.type === 'result' && r.key === node.key) apply(r)
       else if (r.type === 'error' && r.message !== 'superseded' && r.message !== 'closed') setLoadError(r.message)
@@ -177,7 +178,8 @@ export function TableScreen({ acc, node, sync, online }: { acc: Account; node: N
   genRef.current = gen
 
   const columns = result?.columns ?? []
-  const widths = useMemo(() => columns.map(columnWidth), [columns])
+  const fitted = result?.widths
+  const widths = useMemo(() => columns.map((c) => fitted?.[c.id] ?? columnWidth(c)), [columns, fitted])
   const totalW = widths.reduce((a, b) => a + b, 0)
   // sticky offsets of the frozen columns; the requested count is reduced on narrow screens
   const { frozen, lefts } = useMemo(() => {

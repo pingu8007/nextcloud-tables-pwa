@@ -23,6 +23,10 @@ A PWA client for [Nextcloud Tables][tables] that works offline for viewing
   sorting in a Web Worker, virtual scrolling (about 30 rows in the DOM), about
   30 KB gzipped of JavaScript
 - Adjustable frozen columns, limited to a share of the screen width
+- Column widths fit their content: measured in the query worker from up to
+  1000 cached rows per column, between a minimum and a cap (320 px, 420 px
+  for long text); a few values far longer than the rest are cut off instead
+  of widening the column
 - The classic Nextcloud look (blue header bar), with a dark theme
 
 The UI is in Traditional Chinese.
@@ -254,6 +258,7 @@ src/
     sync.ts       navigation list → paged download (500 rows/page); one sync per account (Web Locks)
     query.ts      offline filter/sort engine, following the Tables web frontend and ColumnsHelper.php
     values.ts     display, comparison, serialization and validation per column type
+    col-width.ts  column widths fitted to content (canvas text measurement in the worker)
   workers/query.worker.ts   holds only the open table; the UI fetches 100-row chunks on demand
   sw.ts         app-shell precache, Periodic Sync
   nextcloud.ts  Nextcloud app build: paths from the page, logged-in user check
