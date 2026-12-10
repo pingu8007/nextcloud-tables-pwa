@@ -274,10 +274,6 @@ export function TableScreen({ acc, node, sync, online }: { acc: Account; node: N
           title={node.offline ? '已設為離線可用（背景同步）' : '設為離線可用（背景同步）'} aria-pressed={node.offline}>
           <Icon name="pin" size={18} />
         </button>
-        <button class={`btn icon-only${sync?.running ? ' spin' : ''}`} disabled={!online || sync?.running}
-          onClick={() => syncAccount(acc.id, { pull: [node.key], nav: true, wait: true }).catch(() => {})} title="立即同步" aria-label="立即同步">
-          <Icon name="refresh" size={18} />
-        </button>
       </div>
       <div class="statusline" role="status">
         <span>{result ? `${count} / ${result.total} 列` : '載入中…'}</span>

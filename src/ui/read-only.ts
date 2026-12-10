@@ -15,6 +15,6 @@ export function readOnlyReasons(node: NodeMeta, online: boolean, unreachable = f
     reasons.push('你對這個表格沒有編輯權限，只能檢視。需要編輯時，請聯絡表格擁有者。')
   }
   if (!online) reasons.push('目前離線。離線時只能檢視，連線後即可編輯。')
-  else if (unreachable) reasons.push('目前無法連線到伺服器，只能檢視。恢復連線後即可編輯，可按「立即同步」再試一次。')
+  else if (unreachable) reasons.push('目前無法連線到伺服器，只能檢視。恢復連線後即可編輯，可按右上角的同步按鈕再試一次。')
   return reasons
 }

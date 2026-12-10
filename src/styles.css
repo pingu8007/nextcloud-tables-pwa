@@ -319,6 +319,11 @@ code { background: var(--color-background-dark); padding: 1px 4px; border-radius
 }
 
 @media (min-width: 1025px) { .menu-toggle { display: none; } }
+.header-btn .dot {
+  position: absolute; top: 9px; right: 9px; width: 9px; height: 9px; border-radius: 50%;
+  background: var(--color-error, #e9322d); box-shadow: 0 0 0 2px var(--color-primary, #0082c9);
+}
+.header-btn:disabled { opacity: .5; cursor: default; }
 
 .demo-bar {
   position: fixed; right: 12px; bottom: calc(12px + env(safe-area-inset-bottom)); z-index: 40;

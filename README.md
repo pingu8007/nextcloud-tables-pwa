@@ -308,7 +308,7 @@ locally and work offline.
 **When it syncs.**
 - In the foreground: on start, when the connection comes back, when the app
   returns to the foreground (after 5 minutes), and every 5 minutes while open.
-  Opening a table or pressing refresh waits for a sync already running
+  Opening a table or pressing the sync button in the header waits for a sync already running
   instead of being skipped.
 - In the background: Periodic Sync refreshes pinned items on the browser's
   schedule (Chromium, only for an installed app)

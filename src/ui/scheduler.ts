@@ -12,7 +12,11 @@ const saveData = () => !!(navigator as Navigator & { connection?: { saveData?: b
 export function setCurrentNode(key: string | null) { currentNode = key }
 
 /** Full refresh: navigation + pinned nodes + the open node. */
-export async function fullSync(force = false) {
+/**
+ * Refresh the navigation of every account, pinned items and the open item.
+ * `wait`: queue behind a sync already running instead of skipping (a user's tap).
+ */
+export async function fullSync(force = false, wait = false) {
   if (!navigator.onLine) return
   // Nextcloud app build: only once the logged-in user has been confirmed
   if (isNextcloudBuild && getSessionState() !== 'ok') return
@@ -23,7 +27,7 @@ export async function fullSync(force = false) {
     if (a.authError) continue
     const nodes = await getNodes(a.id)
     const pull = nodes.filter((n) => (n.offline && !saveData()) || n.key === currentNode).map((n) => n.key)
-    syncAccount(a.id, { nav: true, pull }).catch(() => {})
+    syncAccount(a.id, { nav: true, pull, wait }).catch(() => {})
   }
 }
 

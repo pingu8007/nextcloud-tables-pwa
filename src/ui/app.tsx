@@ -95,8 +95,10 @@ export function App() {
   return (
     <>
       <header id="header">
-        <button class="header-btn menu-toggle" onClick={() => setNavOpen((o) => !o)} aria-label="選單" aria-expanded={navOpen}>
+        <button class="header-btn menu-toggle" onClick={() => setNavOpen((o) => !o)}
+          aria-label={authProblems > 0 ? '選單（有帳號需要重新登入）' : '選單'} aria-expanded={navOpen}>
           <Icon name="menu" />
+          {authProblems > 0 && <span class="dot" />}
         </button>
         {nc
           ? <a class="brand" href={nc.home} title="回到 Nextcloud"><Icon name="table" size={24} /><span>Tables</span></a>
@@ -110,8 +112,9 @@ export function App() {
           )}
         </div>
         {!online && <span class="header-btn" title="離線中" role="img" aria-label="離線中"><Icon name="cloud-off" /></span>}
-        <button class={`header-btn${anyRunning ? ' spin' : ''}`} onClick={() => setSettings(true)} aria-label="同步狀態">
-          <Icon name={authProblems > 0 ? 'alert' : 'refresh'} />
+        <button class={`header-btn${anyRunning ? ' spin' : ''}`} onClick={() => fullSync(true, true)} disabled={!online}
+          title="立即同步" aria-label="立即同步">
+          <Icon name="refresh" />
         </button>
       </header>
       <div id="body">
