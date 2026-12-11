@@ -7,9 +7,9 @@
 import { tableToNode } from './api'
 import { clientFor } from './auth'
 import { emit } from './bus'
-import { nodeKey, reqP, tx } from './db'
-import { assertSessionUser, syncAccount } from './sync'
-import type { Account, NodeMeta } from './types'
+import { getNodes, nodeKey, reqP, tx } from './db'
+import { assertSessionUser, syncAccount, withSyncLock } from './sync'
+import type { Account, Column, NodeColumns, NodeMeta, SelectionOption, StoredRow } from './types'
 
 /** Templates of Tables 2.5 (TableTemplateService); 'custom' is an empty table. */
 export const TABLE_TEMPLATES = [
@@ -60,4 +60,179 @@ export async function updateTable(acc: Account, node: NodeMeta, patch: Partial<{
     archived: patch.archived ?? node.archived,
   })
   await storeNode(acc, tableToNode(acc.id, acc.userId, t, node))
+}
+
+// ---- columns ----
+
+/** Column kinds that can be created here: type and subtype as the server stores them. */
+export const COLUMN_KINDS = [
+  { kind: 'text-line', type: 'text', subtype: 'line', label: '單行文字' },
+  { kind: 'text-long', type: 'text', subtype: 'long', label: '長文字' },
+  { kind: 'text-link', type: 'text', subtype: 'link', label: '連結' },
+  { kind: 'number', type: 'number', subtype: '', label: '數字' },
+  { kind: 'number-stars', type: 'number', subtype: 'stars', label: '星等' },
+  { kind: 'number-progress', type: 'number', subtype: 'progress', label: '進度' },
+  { kind: 'selection', type: 'selection', subtype: '', label: '單選' },
+  { kind: 'selection-multi', type: 'selection', subtype: 'multi', label: '多選' },
+  { kind: 'selection-check', type: 'selection', subtype: 'check', label: '勾選' },
+  { kind: 'datetime-date', type: 'datetime', subtype: 'date', label: '日期' },
+  { kind: 'datetime-time', type: 'datetime', subtype: 'time', label: '時間' },
+  { kind: 'datetime', type: 'datetime', subtype: '', label: '日期與時間' },
+] as const
+export type CreatableKind = typeof COLUMN_KINDS[number]['kind']
+
+/** Settings edited in the column dialog. Only the fields of the column's kind are used. */
+export interface ColumnDraft {
+  title: string
+  description: string
+  mandatory: boolean
+  textDefault?: string
+  textMaxLength?: number | null
+  textUnique?: boolean
+  numberDefault?: number | null
+  numberMin?: number | null
+  numberMax?: number | null
+  numberDecimals?: number | null
+  numberPrefix?: string
+  numberSuffix?: string
+  selectionOptions?: SelectionOption[]
+  /** single: an option id; multi: option ids; check: checked */
+  selectionDefault?: number | number[] | boolean | null
+  /** datetime: default to today / now */
+  datetimeNow?: boolean
+}
+
+/** Link providers enabled by default in the Tables web interface. */
+const LINK_PROVIDERS = 'url,files,contacts'
+
+function kindFields(type: string, subtype: string, d: ColumnDraft): Record<string, unknown> {
+  const out: Record<string, unknown> = {}
+  if (type === 'text' && subtype !== 'link') {
+    out.textDefault = d.textDefault ?? ''
+    if (subtype !== 'rich') out.textMaxLength = d.textMaxLength ?? null
+    if (subtype === 'line') out.textUnique = !!d.textUnique
+  } else if (type === 'number') {
+    out.numberDefault = d.numberDefault ?? null
+    if (subtype === '') {
+      Object.assign(out, {
+        numberMin: d.numberMin ?? null, numberMax: d.numberMax ?? null, numberDecimals: d.numberDecimals ?? null,
+        numberPrefix: d.numberPrefix ?? '', numberSuffix: d.numberSuffix ?? '',
+      })
+    }
+  } else if (type === 'selection') {
+    const def = d.selectionDefault
+    // the formats of the Tables web interface: an id as a string, a JSON list, a JSON boolean
+    out.selectionDefault = subtype === 'check' ? JSON.stringify(!!def)
+      : subtype === 'multi' ? JSON.stringify(Array.isArray(def) ? def : [])
+      : typeof def === 'number' ? String(def) : ''
+    if (subtype !== 'check') out.selectionOptions = JSON.stringify(d.selectionOptions ?? [])
+  } else if (type === 'datetime') {
+    out.datetimeDefault = d.datetimeNow ? (subtype === 'date' ? 'today' : 'now') : ''
+  }
+  return out
+}
+
+/**
+ * The body of a column update: every field of the column as the server has it. v1
+ * updateColumn sets description, defaults, limits, link providers, user/group options
+ * and customSettings (width, relation target) from the request even when they are
+ * missing, which would clear them.
+ */
+export function fullColumnBody(c: Record<string, unknown>): Record<string, unknown> {
+  const pick = (...keys: string[]) => Object.fromEntries(keys.map((k) => [k, c[k] ?? null]))
+  const body: Record<string, unknown> = {
+    ...pick('title', 'technicalName', 'subtype', 'mandatory', 'description',
+      'numberPrefix', 'numberSuffix', 'numberDefault', 'numberMin', 'numberMax', 'numberDecimals',
+      'textDefault', 'textAllowedPattern', 'textMaxLength', 'textUnique', 'datetimeDefault',
+      'usergroupMultipleItems', 'usergroupSelectUsers', 'usergroupSelectGroups', 'usergroupSelectTeams'),
+    usergroupShowUserStatus: c.showUserStatus ?? null, // named differently in the answer
+    customSettings: c.customSettings && typeof c.customSettings === 'object' && !Array.isArray(c.customSettings) ? c.customSettings : {},
+  }
+  if (Array.isArray(c.usergroupDefault)) body.usergroupDefault = JSON.stringify(c.usergroupDefault)
+  if (c.type === 'selection') {
+    if (c.subtype !== 'check') body.selectionOptions = JSON.stringify(c.selectionOptions ?? [])
+    body.selectionDefault = c.selectionDefault ?? ''
+  }
+  return body
+}
+
+/**
+ * Refresh the cached column lists of a table and of its cached views, and drop cells of
+ * deleted columns from the cached rows. Rows themselves need no download: the server
+ * does not fill existing rows when a column is added.
+ */
+async function refreshColumns(acc: Account, node: NodeMeta, removedColumnId?: number) {
+  const api = clientFor(acc)
+  const views = (await getNodes(acc.id)).filter((n) => n.type === 'view' && n.tableId === node.tableId && n.lastSyncedAt)
+  const tableColumns = await api.tableColumns(node.tableId)
+  const viewColumns = await Promise.all(views.map((v) => api.viewColumns(v.id).then((cols) => ({ key: v.key, cols })).catch(() => null)))
+  await withSyncLock(acc.id, true, () => tx(['columns', 'rows'], 'readwrite', async (t) => {
+    t.objectStore('columns').put({ key: node.key, columns: tableColumns } satisfies NodeColumns)
+    for (const v of viewColumns) if (v) t.objectStore('columns').put({ key: v.key, columns: v.cols } satisfies NodeColumns)
+    if (removedColumnId !== undefined) {
+      const store = t.objectStore('rows')
+      const rows = await reqP(store.index('table').getAll([acc.id, node.tableId]) as IDBRequest<StoredRow[]>)
+      for (const r of rows) {
+        if (removedColumnId in r.cells) { delete r.cells[removedColumnId]; store.put(r) }
+      }
+    }
+  }))
+  emit({ type: 'rows', acc: acc.id, tableId: node.tableId })
+}
+
+async function beforeColumns(acc: Account, node: NodeMeta) {
+  if (!canManage(node)) throw new Error('no manage permission')
+  await before(acc)
+}
+
+export async function createColumn(acc: Account, node: NodeMeta, kind: CreatableKind, d: ColumnDraft): Promise<Column> {
+  await beforeColumns(acc, node)
+  const k = COLUMN_KINDS.find((x) => x.kind === kind)!
+  const body: Record<string, unknown> = {
+    type: k.type, subtype: k.subtype, title: d.title.trim(), description: d.description, mandatory: d.mandatory,
+    customSettings: {},
+    ...kindFields(k.type, k.subtype, d),
+  }
+  if (kind === 'text-link') body.textAllowedPattern = LINK_PROVIDERS
+  const c = await clientFor(acc).createColumn(node.tableId, body)
+  await refreshColumns(acc, node)
+  return c
+}
+
+/** Update a column: its current state is fetched first, so fields this app does not edit are kept. */
+export async function updateColumn(acc: Account, node: NodeMeta, columnId: number, d: ColumnDraft): Promise<Column> {
+  await beforeColumns(acc, node)
+  const api = clientFor(acc)
+  const current = await api.getColumn(columnId) as unknown as Record<string, unknown>
+  const type = String(current.type), subtype = String(current.subtype ?? '')
+  const editable = ['text', 'number', 'selection', 'datetime'].includes(type)
+  const body = {
+    ...fullColumnBody(current),
+    title: d.title.trim(), description: d.description, mandatory: d.mandatory,
+    // type-specific settings of user/group and relation columns are left as they are
+    ...(editable ? kindFields(type, subtype, d) : {}),
+  }
+  const c = await api.updateColumn(columnId, body)
+  await refreshColumns(acc, node)
+  return c
+}
+
+export async function deleteColumn(acc: Account, node: NodeMeta, columnId: number): Promise<void> {
+  await beforeColumns(acc, node)
+  await clientFor(acc).deleteColumn(columnId)
+  await refreshColumns(acc, node, columnId)
+}
+
+/** How many cached rows of the table have a value in a column, or use one of the given options. */
+export async function countUses(acc: string, tableId: number, columnId: number, optionIds?: number[]): Promise<number> {
+  const rows = await tx('rows', 'readonly', (t) => reqP(t.objectStore('rows').index('table').getAll([acc, tableId]) as IDBRequest<StoredRow[]>))
+  let n = 0
+  for (const r of rows) {
+    const v = r.cells[columnId]
+    if (v === null || v === undefined || v === '' || (Array.isArray(v) && v.length === 0)) continue
+    if (!optionIds) { n++; continue }
+    const ids = (Array.isArray(v) ? v : [v]).map((x) => Number(x))
+    if (ids.some((id) => optionIds.includes(id))) n++
+  }
+  return n
 }

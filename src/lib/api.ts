@@ -159,6 +159,17 @@ export class TablesClient {
   createTable(title: string, emoji: string | null, template: string) {
     return this.req<ApiTable>(`${this.v1}/tables`, { method: 'POST', body: { title, emoji, template } })
   }
+  getColumn(columnId: number) { return this.req<Column>(`${this.v1}/columns/${columnId}`) }
+  createColumn(tableId: number, body: Record<string, unknown>) {
+    return this.req<Column>(`${this.v1}/tables/${tableId}/columns`, { method: 'POST', body })
+  }
+  /** v1 overwrites most fields that are missing: send the whole column (see structure.ts). */
+  updateColumn(columnId: number, body: Record<string, unknown>) {
+    return this.req<Column>(`${this.v1}/columns/${columnId}`, { method: 'PUT', body })
+  }
+  deleteColumn(columnId: number) {
+    return this.req<Column>(`${this.v1}/columns/${columnId}`, { method: 'DELETE' })
+  }
   /** v1 treats a missing `archived` as false, so every field is always sent. */
   updateTable(tableId: number, t: { title: string; emoji: string | null; archived: boolean }) {
     return this.req<ApiTable>(`${this.v1}/tables/${tableId}`, { method: 'PUT', body: t })

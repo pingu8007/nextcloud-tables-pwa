@@ -3,7 +3,9 @@ import { useState } from 'preact/hooks'
 import { NetworkError } from '../lib/api'
 import { createTable, TABLE_TEMPLATES, updateTable } from '../lib/structure'
 import { describeError } from '../lib/sync'
-import type { Account, NodeMeta } from '../lib/types'
+import type { Account, Column, NodeMeta } from '../lib/types'
+import { kindOf } from '../lib/values'
+import { COLUMN_KINDS } from '../lib/structure'
 import { Modal } from './modal'
 
 const QUICK_EMOJI = ['📋', '✅', '📊', '📅', '💼', '🏠', '📚', '🛒', '💡', '🎯', '🔧', '📝', '🧾', '⭐', '🎵', '🏝']
@@ -84,7 +86,17 @@ export function NewTableDialog({ acc, onCreated, onClose }: { acc: Account; onCr
   )
 }
 
-export function TableSettingsDialog({ acc, node, onClose }: { acc: Account; node: NodeMeta; onClose: () => void }) {
+const TYPE_LABEL: Record<string, string> = {
+  ...Object.fromEntries(COLUMN_KINDS.map((k) => [k.kind, k.label])),
+  'text-rich': '格式化文字', usergroup: '使用者/群組', relation: '關聯',
+}
+
+export function TableSettingsDialog({ acc, node, columns, onEditColumn, onClose }: {
+  acc: Account; node: NodeMeta; columns: Column[]
+  /** open the column dialog: a column id, or 'new' */
+  onEditColumn: (id: number | 'new') => void
+  onClose: () => void
+}) {
   const [title, setTitle] = useState(node.title)
   const [emoji, setEmoji] = useState(node.emoji ?? '')
   const [busy, setBusy] = useState(false)
@@ -125,6 +137,21 @@ export function TableSettingsDialog({ acc, node, onClose }: { acc: Account; node
         </label>
         <EmojiField value={emoji} onChange={setEmoji} />
       </form>
+      <section class="settings-section">
+        <h3>欄位</h3>
+        {columns.length === 0 ? <p class="hint">還沒有欄位。</p> : (
+          <ul class="column-list">
+            {columns.map((c) => (
+              <li key={c.id}>
+                <span class="title">{c.title}</span>
+                <span class="type">{TYPE_LABEL[kindOf(c)] ?? c.type}</span>
+                <button class="btn" onClick={() => onEditColumn(c.id)}>編輯</button>
+              </li>
+            ))}
+          </ul>
+        )}
+        <button class="btn" onClick={() => onEditColumn('new')}>新增欄位</button>
+      </section>
       <section class="settings-section">
         <h3>{node.archived ? '已封存' : '封存'}</h3>
         <p class="hint">

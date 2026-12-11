@@ -10,8 +10,8 @@
 	<summary>Fast viewer for Nextcloud Tables that works offline, with online editing</summary>
 	<description><![CDATA[A lightweight client for the Tables app for viewing offline:
 cached tables and views with local filtering and sorting. Rows of tables can
-be edited while online, and tables can be created, renamed and archived;
-views are read-only. It runs as its own full-screen page.
+be edited while online, tables can be created, renamed and archived, and
+columns added, edited and deleted; views are read-only. It runs as its own full-screen page.
 
 **AI-generated content**: this app is written and maintained by Claude, an AI
 model made by Anthropic, on behalf of the repository owner. Review before use.

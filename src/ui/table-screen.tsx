@@ -1,5 +1,6 @@
 import { canManage } from '../lib/structure'
 import { TableSettingsDialog } from './table-dialogs'
+import { ColumnDialog } from './column-dialog'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
 import { getMeta, setMeta, tx, reqP } from '../lib/db'
 import { emit } from '../lib/bus'
@@ -42,7 +43,8 @@ export function TableScreen({ acc, node, sync, online }: { acc: Account; node: N
   const [gen, setGen] = useState(0)
   const [dialog, setDialog] = useState<null | 'filter' | 'sort'>(null)
   const [editing, setEditing] = useState<ViewRow | 'new' | null>(null)
-  const [structure, setStructure] = useState(false)
+  // table settings, or the dialog of one column (an id, or 'new')
+  const [structure, setStructure] = useState<null | 'table' | { column: number | 'new' }>(null)
   const [searchText, setSearchText] = useState('')
   const chunks = useRef(new Map<number, ViewRow[]>())
   const loading = useRef(new Set<number>())
@@ -281,6 +283,8 @@ export function TableScreen({ acc, node, sync, online }: { acc: Account; node: N
   }
 
   const noData = result && result.columns.length === 0
+  const editedColumn = structure && typeof structure === 'object' && structure.column !== 'new'
+    ? (result?.allColumns ?? []).find((c) => c.id === structure.column) : undefined
 
   return (
     <>
@@ -306,7 +310,7 @@ export function TableScreen({ acc, node, sync, online }: { acc: Account; node: N
           <Icon name="pin" size={18} />
         </button>
         {canManage(node) && (
-          <button class="btn icon-only" onClick={() => setStructure(true)} disabled={!online || sync?.unreachable}
+          <button class="btn icon-only" onClick={() => setStructure('table')} disabled={!online || sync?.unreachable}
             title={!online ? '離線時無法修改表格設定' : sync?.unreachable ? '無法連線到伺服器' : '表格設定'} aria-label="表格設定">
             <Icon name="tune" size={18} />
           </button>
@@ -332,6 +336,14 @@ export function TableScreen({ acc, node, sync, online }: { acc: Account; node: N
           <Icon name="alert" size={64} />
           <h2>無法開啟</h2>
           <p>{loadError}</p>
+        </div>
+      ) : noData && node.lastSyncedAt ? (
+        <div class="empty">
+          <Icon name="table" size={64} />
+          <h2>這個表格還沒有欄位</h2>
+          {canManage(node)
+            ? <button class="btn primary" onClick={() => setStructure({ column: 'new' })} disabled={!online || sync?.unreachable}><Icon name="plus" size={18} />新增欄位</button>
+            : <p>表格擁有者新增欄位後，這裡就會顯示資料。</p>}
         </div>
       ) : noData ? (
         <div class="empty">
@@ -367,7 +379,14 @@ export function TableScreen({ acc, node, sync, online }: { acc: Account; node: N
         <RowEditor acc={acc} node={node} columns={result.columns} row={editing === 'new' ? null : editing}
           canUpdate={canUpdate} canDelete={canDelete} online={online} unreachable={sync?.unreachable} onClose={() => setEditing(null)} />
       )}
-      {structure && <TableSettingsDialog acc={acc} node={node} onClose={() => setStructure(false)} />}
+      {structure === 'table' && (
+        <TableSettingsDialog acc={acc} node={node} columns={(result?.columns ?? []).filter((c) => c.id > 0)}
+          onEditColumn={(id) => setStructure({ column: id })} onClose={() => setStructure(null)} />
+      )}
+      {structure && typeof structure === 'object' && (structure.column === 'new' || editedColumn) && (
+        <ColumnDialog key={String(structure.column)} acc={acc} node={node} column={structure.column === 'new' ? null : editedColumn!}
+          onClose={() => setStructure('table')} />
+      )}
     </>
   )
 }

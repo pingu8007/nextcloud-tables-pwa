@@ -15,7 +15,9 @@ A PWA client for [Nextcloud Tables][tables] that works offline for viewing
 - Tables and views: browse both; add, edit and delete rows in tables
   (needs a connection). Views are read-only
 - Create tables (blank or from a Tables template), rename them, change
-  their emoji, archive and unarchive them (needs a connection)
+  their emoji, archive and unarchive them; add, edit and delete columns
+  (text, link, number, stars, progress, single/multi choice, check, date,
+  time, date and time). Needs a connection
 - Offline viewing; filtering (AND/OR groups, magic values such as `@me` and
   `@datetime-date-today`), multi-column sorting and search keep working
   offline
@@ -257,7 +259,7 @@ src/
     auth.ts       app password / OAuth login, refresh-token rotation (Web Locks across tabs and the SW)
     db.ts         IndexedDB: accounts / nodes / columns / rows / members / meta
     edit.ts       row create/update/delete, sent to the server at once; the cache is updated from the answer
-    structure.ts  table create/rename/archive (no delete); needs the manage permission
+    structure.ts  table create/rename/archive (no delete), column create/edit/delete; manage permission
     sync.ts       navigation list → paged download (500 rows/page); one sync per account (Web Locks)
     query.ts      offline filter/sort engine, following the Tables web frontend and ColumnsHelper.php
     values.ts     display, comparison, serialization and validation per column type
@@ -306,6 +308,23 @@ unarchive it. Archiving is a property of the table and applies to everyone
 who can see it. Tables are never deleted from this app: deleting removes all
 rows, columns and views, and Tables has no trash.
 
+Columns are created with the formats of the Tables web interface (options as
+JSON, a single-choice default as an id string, multi-choice as a JSON list,
+check as `true`/`false`, date defaults `today`/`now`; link columns enable
+the `url`, `files` and `contacts` providers). The type cannot change after
+creation, as in the web interface. v1 `updateColumn` sets description,
+defaults, limits, link providers, user/group options and `customSettings`
+(column width, relation target) from the request even when they are missing,
+so an update first fetches the column and sends every field back with the
+changes. Option ids are kept, so the server keeps their UUIDs and existing
+values. Removing an option that cached rows use, or deleting a column, asks
+for confirmation first and says how many rows are affected. Default values
+apply to new rows only; the server does not fill existing rows. After a
+change the column lists of the table and its cached views are downloaded
+again; rows are not, except that cells of a deleted column are dropped.
+User/group and relation columns can be renamed, described and made
+mandatory; their other settings are left to the web interface.
+
 **Downloads.** Rows are downloaded in pages of 500 that overlap by one row.
 If the overlap does not match, rows moved between requests (for example,
 deleted on the server); that download then deletes nothing locally, and the
@@ -347,8 +366,8 @@ locally and work offline.
 - Safari and Firefox do not support Periodic Background Sync; pinned items
   refresh when the app is opened.
 - Deleting tables is not offered (archive instead, or use the Nextcloud web
-  interface). Editing columns, import/export and Contexts are not supported
-  yet.
+  interface). Creating user/group or relation columns, import/export and
+  Contexts are not supported yet.
 
 ## Testing
 

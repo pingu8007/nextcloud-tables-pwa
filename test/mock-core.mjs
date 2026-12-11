@@ -45,6 +45,28 @@ export function createState() {
   }
 }
 
+/** A column from a create or update request (v1). `update`: keep title/subtype/mandatory when missing. */
+function columnFrom(base, j, update = false) {
+  const keep = (k, d) => (j[k] ?? (update ? base[k] : d))
+  const parse = (v) => { try { return typeof v === 'string' ? JSON.parse(v) : v } catch { return v } }
+  const c = {
+    ...base,
+    title: keep('title', ''), subtype: keep('subtype', ''), mandatory: keep('mandatory', false),
+    // set from the request even when missing, as ColumnService::update does
+    description: j.description ?? null,
+    numberDefault: j.numberDefault ?? null, numberMin: j.numberMin ?? null, numberMax: j.numberMax ?? null,
+    numberDecimals: j.numberDecimals ?? null, numberPrefix: j.numberPrefix ?? null, numberSuffix: j.numberSuffix ?? null,
+    textDefault: j.textDefault ?? null, textAllowedPattern: j.textAllowedPattern ?? null, textMaxLength: j.textMaxLength ?? null,
+    textUnique: j.textUnique ?? null, datetimeDefault: j.datetimeDefault ?? null,
+    customSettings: j.customSettings ?? [],
+  }
+  if (j.selectionOptions != null || j.selectionDefault != null) {
+    c.selectionOptions = j.selectionOptions != null ? parse(j.selectionOptions) : null
+    c.selectionDefault = j.selectionDefault ?? null
+  } else if (!update) { c.selectionOptions = null; c.selectionDefault = null }
+  return c
+}
+
 const now = (s) => `2024-03-01 00:00:${String(++s.clock % 60).padStart(2, '0')}`
 
 
@@ -177,6 +199,28 @@ export function handle(state, req, { cors = false, redirectUri = '' } = {}) {
       const { rowsCount, ...rest } = t // v1 answers without the row count
       void rowsCount
       return send(200, rest, corsV1)
+    }
+  }
+  if (req.method === 'POST' && (m = path.match(/^\/tables\/(\d+)\/columns$/))) {
+    if (!json.title || !json.type) return send(400, { message: 'title and type are required' }, corsV1)
+    const c = columnFrom({ id: state.nextColumnId++, tableId: Number(m[1]), type: json.type }, json)
+    state.columns.push(c)
+    return send(200, c, corsV1)
+  }
+  if ((m = path.match(/^\/columns\/(\d+)$/))) {
+    const c = state.columns.find((x) => x.id === Number(m[1]))
+    if (!c) return send(404, { message: 'Column not found' }, corsV1)
+    if (req.method === 'GET') return send(200, c, corsV1)
+    if (req.method === 'PUT') {
+      // like Tables v1: most fields are set from the request even when missing
+      Object.assign(c, columnFrom(c, json, true))
+      return send(200, c, corsV1)
+    }
+    if (req.method === 'DELETE') {
+      state.columns = state.columns.filter((x) => x !== c)
+      for (const r of state.rows) r.data = r.data.filter((d) => d.columnId !== c.id)
+      for (const v of state.views) v.columns = v.columns.filter((id) => id !== c.id)
+      return send(200, c, corsV1)
     }
   }
   if (req.method === 'DELETE' && (m = path.match(/^\/views\/(\d+)\/rows\/(\d+)$/))) {
