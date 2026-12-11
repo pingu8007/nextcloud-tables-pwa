@@ -32,11 +32,11 @@ with sync_playwright() as p:
     page.wait_for_url('**/apps/tables_pwa/**', timeout=60000)
     page.click('.header-btn[aria-label=選單]')
     page.wait_for_selector('.nav-item:not(.child) .emoji', timeout=30000)
-    page.wait_for_selector('.nav-item .meta', timeout=30000)
+    page.wait_for_selector('.nav-item .meta span', timeout=30000)  # a row count: the list is loaded
     labels = page.eval_on_selector_all('.nav-item .label', 'els => els.map(e => e.textContent)')
     print('nav:', labels)
     page.screenshot(path=OUT + 'nc-01-nav.png')
-    first_table = page.locator('.nav-section .nav-item:not(.child)').first
+    first_table = page.locator('.nav-section .nav-item:not(.child):has(.meta span)').first  # a table with rows
     first_table.click()
     page.wait_for_selector('.grid-row:not(.head) .cell.first span:not(.placeholder)', timeout=30000)
     print('status:', page.inner_text('.statusline').replace('\n', ' | '))
