@@ -5,6 +5,7 @@ import type { Account } from '../lib/types'
 import { Modal } from './modal'
 import { isNextcloudBuild } from '../nextcloud'
 import { accountLabel } from './nav'
+import { savePrefs, usePrefs } from './prefs'
 
 const fmtBytes = (n: number) => n > 1 << 20 ? `${(n / (1 << 20)).toFixed(1)} MB` : `${Math.ceil(n / 1024)} KB`
 
@@ -20,6 +21,7 @@ export function Settings({ accounts, onClose, onRelogin, updateReady, onUpdate }
   const [confirmRemove, setConfirmRemove] = useState<string | null>(null)
   const [viewIdInput, setViewIdInput] = useState<Record<string, string>>({})
   const [msg, setMsg] = useState('')
+  const prefs = usePrefs()
 
   const refreshUsage = () => storageEstimate().then(setUsage)
   useEffect(() => {
@@ -91,6 +93,19 @@ export function Settings({ accounts, onClose, onRelogin, updateReady, onUpdate }
       <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginTop: '8px' }}>
         <button class="btn" onClick={() => syncAll({ nav: true, pull: 'offline', wait: true }).catch(() => {})} disabled={!navigator.onLine}>立即同步全部</button>
       </div>
+
+      <div class="section-title">欄寬</div>
+      <label class="checkbox field-check">
+        <input type="checkbox" checked={prefs.dragResize && !prefs.forceAutoWidth} disabled={prefs.forceAutoWidth}
+          onChange={(e) => savePrefs({ dragResize: e.currentTarget.checked })} />
+        <span>拖拉欄位標題的右緣調整欄寬{prefs.forceAutoWidth && '（一律使用自動欄寬時無法使用）'}</span>
+      </label>
+      <p class="hint" style={{ marginTop: '-8px' }}>需要表格的管理權限與連線。欄寬存在伺服器上，與 Nextcloud 網頁版及其他使用者共用；要還原為自動欄寬，請到「表格設定」中該欄位的設定清空欄寬。</p>
+      <label class="checkbox field-check">
+        <input type="checkbox" checked={prefs.forceAutoWidth} onChange={(e) => savePrefs({ forceAutoWidth: e.currentTarget.checked })} />
+        <span>一律使用自動欄寬</span>
+      </label>
+      <p class="hint" style={{ marginTop: '-8px' }}>忽略伺服器上設定的欄寬，在此裝置上一律依內容調整。只影響此裝置的顯示。</p>
 
       <div class="section-title">儲存空間</div>
       <p class="hint">

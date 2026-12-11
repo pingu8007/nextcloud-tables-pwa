@@ -30,7 +30,9 @@ A PWA client for [Nextcloud Tables][tables] that works offline for viewing
 - Column widths fit their content: measured in the query worker from up to
   1000 cached rows per column, between a minimum and a cap (320 px, 420 px
   for long text); a few values far longer than the rest are cut off instead
-  of widening the column
+  of widening the column. A width saved on the server (set in the web
+  interface, by dragging here, or in the column dialog) is used instead,
+  unless the device is set to always fit widths
 - The classic Nextcloud look (blue header bar), with a dark theme
 
 The UI is in Traditional Chinese.
@@ -259,7 +261,7 @@ src/
     auth.ts       app password / OAuth login, refresh-token rotation (Web Locks across tabs and the SW)
     db.ts         IndexedDB: accounts / nodes / columns / rows / members / meta
     edit.ts       row create/update/delete, sent to the server at once; the cache is updated from the answer
-    structure.ts  table create/rename/archive (no delete), column create/edit/delete; manage permission
+    structure.ts  table create/rename/archive (no delete), columns, widths, order (v2); manage permission
     sync.ts       navigation list → paged download (500 rows/page); one sync per account (Web Locks)
     query.ts      offline filter/sort engine, following the Tables web frontend and ColumnsHelper.php
     values.ts     display, comparison, serialization and validation per column type
@@ -324,6 +326,20 @@ change the column lists of the table and its cached views are downloaded
 again; rows are not, except that cells of a deleted column are dropped.
 User/group and relation columns can be renamed, described and made
 mandatory; their other settings are left to the web interface.
+
+**Column widths.** Tables stores a width per column in `customSettings.width`
+(50–1000 px; `null` means automatic, as when the width field is emptied in
+the web interface). Two settings on the device, both off by default: dragging
+the right edge of a column header saves the width on the server (manage
+permission and a connection needed; shared with everyone who sees the
+table), and "一律使用自動欄寬" ignores saved widths on this device. Dragging
+is off while widths are forced to automatic, since a dragged width would not
+show. The column dialog has a width field and "還原為自動欄寬".
+
+**Description and column order** can only be changed through API v2 (OCS).
+They are offered in the Nextcloud app build, and in the PWA when OCS is
+reachable cross-origin (see Server requirements); otherwise the table
+settings say so. v2 keeps fields that are left out.
 
 **Downloads.** Rows are downloaded in pages of 500 that overlap by one row.
 If the overlap does not match, rows moved between requests (for example,

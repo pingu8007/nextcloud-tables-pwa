@@ -2,9 +2,10 @@
 // created and cannot be changed afterwards (as in the Tables web interface).
 import { useState } from 'preact/hooks'
 import {
-  COLUMN_KINDS, countUses, createColumn, deleteColumn, updateColumn,
+  COLUMN_KINDS, countUses, createColumn, deleteColumn, savedWidth, updateColumn, WIDTH_MAX, WIDTH_MIN,
   type ColumnDraft, type CreatableKind,
 } from '../lib/structure'
+import { usePrefs } from './prefs'
 import type { Account, Column, NodeMeta, SelectionOption } from '../lib/types'
 import { kindOf } from '../lib/values'
 import { Modal } from './modal'
@@ -62,6 +63,9 @@ export function ColumnDialog({ acc, node, column, onClose }: {
   // a second step that states what will be lost: { message, action }
   const [confirm, setConfirm] = useState<{ message: string; label: string; run: () => Promise<unknown> } | null>(null)
   const set = (patch: Partial<ColumnDraft>) => setD((x) => ({ ...x, ...patch }))
+  const initialWidth = column ? savedWidth(column) : null
+  const [widthText, setWidthText] = useState(initialWidth === null ? '' : String(initialWidth))
+  const prefs = usePrefs()
   const typeEditable = EDITABLE_KINDS.has(kind)
 
   const run = async (fn: () => Promise<unknown>) => {
@@ -71,6 +75,8 @@ export function ColumnDialog({ acc, node, column, onClose }: {
 
   const validate = (): string | null => {
     if (!d.title.trim()) return '請輸入欄位名稱。'
+    const w = numOrNull(widthText)
+    if (widthText.trim() !== '' && (w === null || w < WIDTH_MIN || w > WIDTH_MAX)) return `欄寬須介於 ${WIDTH_MIN} 到 ${WIDTH_MAX} 之間，或留空使用自動欄寬。`
     if (kind === 'number' && d.numberMin !== null && d.numberMax !== null && d.numberMin! > d.numberMax!) return '最小值不可大於最大值。'
     if (kind === 'number-stars' && d.numberDefault !== null && (d.numberDefault! < 0 || d.numberDefault! > 5)) return '星等預設值須介於 0 到 5。'
     if (kind === 'number-progress' && d.numberDefault !== null && (d.numberDefault! < 0 || d.numberDefault! > 100)) return '進度預設值須介於 0 到 100。'
@@ -84,7 +90,12 @@ export function ColumnDialog({ acc, node, column, onClose }: {
   const save = async () => {
     const msg = validate()
     if (msg) return setError(msg)
-    const draft = { ...d, selectionOptions: d.selectionOptions?.map((o) => ({ ...o, label: o.label.trim() })) }
+    const w = numOrNull(widthText)
+    const draft: ColumnDraft = {
+      ...d, selectionOptions: d.selectionOptions?.map((o) => ({ ...o, label: o.label.trim() })),
+      // only sent when changed
+      width: w === initialWidth ? undefined : w,
+    }
     if (isNew) return run(() => createColumn(acc, node, newKind, draft))
     const removed = (column!.selectionOptions ?? []).map((o) => o.id).filter((id) => !draft.selectionOptions?.some((o) => o.id === id))
     if ((kind === 'selection' || kind === 'selection-multi') && removed.length) {
@@ -250,6 +261,19 @@ export function ColumnDialog({ acc, node, column, onClose }: {
             新增列時預設為{kind === 'datetime-date' ? '今天' : '現在'}
           </label>
         )}
+
+        <div class="field">
+          <label for="col-width" class="field-label">欄寬（px，選填）</label>
+          <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+            <input id="col-width" type="number" min={WIDTH_MIN} max={WIDTH_MAX} step={1} placeholder="自動" value={widthText}
+              style={{ width: '8em' }} onInput={(e) => setWidthText(e.currentTarget.value)} />
+            {widthText !== '' && <button type="button" class="btn" onClick={() => setWidthText('')}>還原為自動欄寬</button>}
+          </div>
+          <div class="hint">
+            留空時依內容自動調整。欄寬存在伺服器上，與 Nextcloud 網頁版共用。
+            {prefs.forceAutoWidth && '此裝置目前設定為一律使用自動欄寬，所以這裡的設定不會在此裝置上生效。'}
+          </div>
+        </div>
 
         {typeEditable && <p class="hint">預設值只套用到之後新增的列，不會填入既有的列。</p>}
       </form>

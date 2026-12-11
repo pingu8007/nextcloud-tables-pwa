@@ -3,7 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { createState, startMockServer } from './mock-server.mjs'
 import { loginWithAppPassword } from '../src/lib/auth'
 import { get, getColumns, getNode, getTableRows, nodeKey, rowKey } from '../src/lib/db'
-import { canManage, countUses, createColumn, createTable, deleteColumn, fullColumnBody, updateColumn, updateTable } from '../src/lib/structure'
+import { canManage, countUses, createColumn, createTable, deleteColumn, fullColumnBody, ocsUsable, savedWidth, setColumnWidth, updateColumn, updateTable, updateTableV2 } from '../src/lib/structure'
 import { syncAccount } from '../src/lib/sync'
 import type { Account, NodeMeta, StoredRow } from '../src/lib/types'
 
@@ -121,5 +121,46 @@ describe('columns', () => {
     const body = fullColumnBody({ type: 'usergroup', subtype: '', title: 'u', showUserStatus: true, usergroupDefault: [{ id: 'bob', type: 0 }], customSettings: [] })
     expect(body).toMatchObject({ usergroupShowUserStatus: true, usergroupDefault: '[{"id":"bob","type":0}]', customSettings: {} })
     expect('selectionOptions' in body).toBe(false)
+  })
+})
+
+describe('widths, description and column order', () => {
+  const tKey = () => nodeKey(acc.id, 'table', 1)
+
+  it('saves a width and clears it again, keeping the other settings', async () => {
+    const node = (await getNode(tKey()))!
+    const c = srv.state.columns.find((x: { id: number }) => x.id === 1)
+    c.customSettings = { showPreview: false }
+    await setColumnWidth(acc, node, 1, 1234)
+    expect(c.customSettings).toEqual({ showPreview: false, width: 1000 }) // clamped to the server's range
+    expect(savedWidth((await getColumns(tKey()))!.columns.find((x) => x.id === 1)!)).toBe(1000)
+    await updateColumn(acc, node, 1, { title: c.title, description: '', mandatory: true, width: null })
+    expect(c.customSettings).toEqual({ showPreview: false, width: null })
+    expect(c.mandatory).toBe(true)
+  })
+
+  it('reads only valid saved widths', () => {
+    expect(savedWidth({ customSettings: { width: 200 } })).toBe(200)
+    expect(savedWidth({ customSettings: { width: null } })).toBeNull()
+    expect(savedWidth({ customSettings: [] })).toBeNull()
+    expect(savedWidth({ customSettings: { width: 20 } })).toBeNull()
+  })
+
+  it('changes description and column order through API v2 when OCS is usable', async () => {
+    const srv2 = await startMockServer({ state: createState(), cors: true })
+    try {
+      const acc2 = await loginWithAppPassword(srv2.url, 'alice', 'app-pass-1')
+      await syncAccount(acc2.id, { nav: true })
+      const a2 = (await get<Account>('accounts', acc2.id))!
+      expect(ocsUsable(a2)).toBe(true)
+      expect(ocsUsable(acc)).toBe(false)
+      const key = nodeKey(acc2.id, 'table', 1)
+      await updateTableV2(a2, (await getNode(key))!, { description: '專案說明', columnOrder: [3, 1, 2] })
+      expect(srv2.state.tables[0]).toMatchObject({ description: '專案說明', columnOrder: [{ columnId: 3, order: 0 }, { columnId: 1, order: 1 }, { columnId: 2, order: 2 }] })
+      expect((await getNode(key))!).toMatchObject({ description: '專案說明', columnOrder: [{ columnId: 3, order: 0 }, { columnId: 1, order: 1 }, { columnId: 2, order: 2 }] })
+      expect(srv2.state.tables[0].archived).toBe(false)
+    } finally {
+      srv2.server.close()
+    }
   })
 })

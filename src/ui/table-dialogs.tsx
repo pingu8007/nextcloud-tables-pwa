@@ -1,7 +1,7 @@
 // Dialogs for creating a table and changing its title, emoji and archive state.
 import { useState } from 'preact/hooks'
 import { NetworkError } from '../lib/api'
-import { createTable, TABLE_TEMPLATES, updateTable } from '../lib/structure'
+import { createTable, ocsUsable, TABLE_TEMPLATES, updateTable, updateTableV2 } from '../lib/structure'
 import { describeError } from '../lib/sync'
 import type { Account, Column, NodeMeta } from '../lib/types'
 import { kindOf } from '../lib/values'
@@ -102,11 +102,21 @@ export function TableSettingsDialog({ acc, node, columns, onEditColumn, onClose 
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [confirmArchive, setConfirmArchive] = useState(false)
+  const [description, setDescription] = useState(node.description ?? '')
+  const v2 = ocsUsable(acc)
 
-  const run = async (patch: Parameters<typeof updateTable>[2], close: boolean) => {
+  const move = (i: number, dir: -1 | 1) => {
+    const ids = columns.map((c) => c.id)
+    const j = i + dir
+    ;[ids[i], ids[j]] = [ids[j], ids[i]]
+    return run({}, false, () => updateTableV2(acc, node, { columnOrder: ids }))
+  }
+
+  const run = async (patch: Parameters<typeof updateTable>[2], close: boolean, extra?: () => Promise<void>) => {
     setBusy(true); setError(null)
     try {
-      await updateTable(acc, node, patch)
+      if (Object.keys(patch).length) await updateTable(acc, node, patch)
+      if (extra) await extra()
       if (close) onClose()
     } catch (e) {
       setError(errorText(e))
@@ -117,8 +127,10 @@ export function TableSettingsDialog({ acc, node, columns, onEditColumn, onClose 
   }
   const save = () => {
     if (!title.trim()) return setError('請輸入表格名稱。')
-    if (title.trim() === node.title && emoji.trim() === (node.emoji ?? '')) return onClose()
-    return run({ title, emoji }, true)
+    const descChanged = v2 && description !== (node.description ?? '')
+    const basicChanged = title.trim() !== node.title || emoji.trim() !== (node.emoji ?? '')
+    if (!basicChanged && !descChanged) return onClose()
+    return run(basicChanged ? { title, emoji } : {}, true, descChanged ? () => updateTableV2(acc, node, { description }) : undefined)
   }
 
   return (
@@ -136,13 +148,26 @@ export function TableSettingsDialog({ acc, node, columns, onEditColumn, onClose 
           <input type="text" value={title} maxLength={TITLE_MAX} required onInput={(e) => setTitle(e.currentTarget.value)} />
         </label>
         <EmojiField value={emoji} onChange={setEmoji} />
+        {v2 && (
+          <label class="field">
+            <span>說明（選填）</span>
+            <textarea value={description} rows={3} onInput={(e) => setDescription(e.currentTarget.value)} />
+          </label>
+        )}
       </form>
+      {!v2 && <p class="hint">這台伺服器沒有開放跨來源使用 OCS，所以無法在這裡修改表格說明與欄位順序；可使用 Nextcloud 網頁版修改。</p>}
       <section class="settings-section">
         <h3>欄位</h3>
         {columns.length === 0 ? <p class="hint">還沒有欄位。</p> : (
           <ul class="column-list">
-            {columns.map((c) => (
+            {columns.map((c, i) => (
               <li key={c.id}>
+                {v2 && (
+                  <span class="order-btns">
+                    <button class="btn icon-only" disabled={busy || i === 0} onClick={() => move(i, -1)} aria-label={`將「${c.title}」上移`} title="上移">↑</button>
+                    <button class="btn icon-only" disabled={busy || i === columns.length - 1} onClick={() => move(i, 1)} aria-label={`將「${c.title}」下移`} title="下移">↓</button>
+                  </span>
+                )}
                 <span class="title">{c.title}</span>
                 <span class="type">{TYPE_LABEL[kindOf(c)] ?? c.type}</span>
                 <button class="btn" onClick={() => onEditColumn(c.id)}>編輯</button>

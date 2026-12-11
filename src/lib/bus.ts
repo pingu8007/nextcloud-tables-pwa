@@ -3,6 +3,7 @@ export type BusEvent =
   | { type: 'accounts' }
   | { type: 'nodes'; acc: string }
   | { type: 'rows'; acc: string; tableId: number }
+  | { type: 'prefs' }
   // unreachable: the last sync failed without reaching the server (cleared by a successful sync)
   | { type: 'sync'; acc: string; running: boolean; error?: string; progress?: string; unreachable?: boolean }
 

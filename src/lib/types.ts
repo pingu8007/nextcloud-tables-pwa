@@ -121,6 +121,8 @@ export interface Column {
   datetimeDefault: string | null
   usergroupMultipleItems: boolean | null
   viewColumnInformation?: ColumnSetting | null
+  /** width in px (50–1000; null = automatic), set in the web interface or by dragging here */
+  customSettings?: { width?: number | null; [k: string]: unknown } | unknown[] | null
 }
 
 /** Columns for one node (a view may expose a subset of the table columns). */

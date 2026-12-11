@@ -175,6 +175,8 @@ div.field { margin-bottom: 14px; }
 .column-list li { display: flex; align-items: center; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--color-border); }
 .column-list .title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .column-list .type { color: var(--color-text-maxcontrast); font-size: 13px; flex: none; }
+.column-list .order-btns { display: flex; gap: 2px; flex: none; }
+.column-list .order-btns .btn { min-width: 32px; width: 32px; height: 32px; padding: 0; }
 .nav-item {
   display: flex; align-items: center; gap: 10px;
   min-height: var(--clickable-area); padding: 0 10px;
@@ -272,6 +274,16 @@ code { background: var(--color-background-dark); padding: 1px 4px; border-radius
 .statusline .step:disabled { opacity: .4; cursor: default; }
 .grid-row.head .cell { gap: 4px; color: var(--color-text-maxcontrast); font-size: 13px; cursor: pointer; }
 .grid-row.head .cell.sorted { color: var(--color-primary); }
+.grid-row.head .cell:not(.frozen) { position: relative; }
+.col-resize {
+  position: absolute; top: 0; right: 0; width: 12px; height: 100%; z-index: 5; /* inside the cell: the next cell covers anything outside */
+  cursor: col-resize; touch-action: none;
+}
+.col-resize::after {
+  content: ''; position: absolute; top: 25%; bottom: 25%; right: 2px; width: 2px; border-radius: 1px;
+  background: var(--color-border-dark); opacity: .6;
+}
+.col-resize:hover::after, .col-resize:active::after { background: var(--color-primary); opacity: 1; }
 .cell.num { justify-content: flex-end; font-variant-numeric: tabular-nums; }
 .cell.check { justify-content: center; }
 .cell .chip {

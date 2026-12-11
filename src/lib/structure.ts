@@ -100,7 +100,22 @@ export interface ColumnDraft {
   selectionDefault?: number | number[] | boolean | null
   /** datetime: default to today / now */
   datetimeNow?: boolean
+  /** column width in px; null = automatic; undefined = unchanged */
+  width?: number | null
 }
+
+export const WIDTH_MIN = 50
+export const WIDTH_MAX = 1000
+
+/** The width saved for a column on the server, if any. */
+export function savedWidth(c: Pick<Column, 'customSettings'>): number | null {
+  const s = c.customSettings
+  const w = s && !Array.isArray(s) ? Number(s.width) : NaN
+  return Number.isFinite(w) && w >= WIDTH_MIN && w <= WIDTH_MAX ? w : null
+}
+
+/** Whether OCS (API v2) can be used for this account: same origin, or CORS confirmed. */
+export const ocsUsable = (acc: Account) => acc.authType === 'session' || acc.ocsAvailable === true
 
 /** Link providers enabled by default in the Tables web interface. */
 const LINK_PROVIDERS = 'url,files,contacts'
@@ -190,7 +205,7 @@ export async function createColumn(acc: Account, node: NodeMeta, kind: Creatable
   const k = COLUMN_KINDS.find((x) => x.kind === kind)!
   const body: Record<string, unknown> = {
     type: k.type, subtype: k.subtype, title: d.title.trim(), description: d.description, mandatory: d.mandatory,
-    customSettings: {},
+    customSettings: d.width ? { width: Math.round(Math.min(WIDTH_MAX, Math.max(WIDTH_MIN, d.width))) } : {},
     ...kindFields(k.type, k.subtype, d),
   }
   if (kind === 'text-link') body.textAllowedPattern = LINK_PROVIDERS
@@ -199,22 +214,52 @@ export async function createColumn(acc: Account, node: NodeMeta, kind: Creatable
   return c
 }
 
-/** Update a column: its current state is fetched first, so fields this app does not edit are kept. */
-export async function updateColumn(acc: Account, node: NodeMeta, columnId: number, d: ColumnDraft): Promise<Column> {
+/** Fetch the column, apply `change` to its complete update body, send it back. */
+async function patchColumn(acc: Account, node: NodeMeta, columnId: number,
+  change: (body: Record<string, unknown>, current: Record<string, unknown>) => Record<string, unknown>): Promise<Column> {
   await beforeColumns(acc, node)
   const api = clientFor(acc)
   const current = await api.getColumn(columnId) as unknown as Record<string, unknown>
-  const type = String(current.type), subtype = String(current.subtype ?? '')
-  const editable = ['text', 'number', 'selection', 'datetime'].includes(type)
-  const body = {
-    ...fullColumnBody(current),
-    title: d.title.trim(), description: d.description, mandatory: d.mandatory,
-    // type-specific settings of user/group and relation columns are left as they are
-    ...(editable ? kindFields(type, subtype, d) : {}),
-  }
-  const c = await api.updateColumn(columnId, body)
+  const c = await api.updateColumn(columnId, change(fullColumnBody(current), current))
   await refreshColumns(acc, node)
   return c
+}
+
+function withWidth(body: Record<string, unknown>, width: number | null): Record<string, unknown> {
+  // null clears the width, as emptying the width field in the web interface does
+  const w = width === null ? null : Math.round(Math.min(WIDTH_MAX, Math.max(WIDTH_MIN, width)))
+  return { ...body, customSettings: { ...(body.customSettings as object), width: w } }
+}
+
+/** Update a column: its current state is fetched first, so fields this app does not edit are kept. */
+export function updateColumn(acc: Account, node: NodeMeta, columnId: number, d: ColumnDraft): Promise<Column> {
+  return patchColumn(acc, node, columnId, (body, current) => {
+    const type = String(current.type), subtype = String(current.subtype ?? '')
+    const editable = ['text', 'number', 'selection', 'datetime'].includes(type)
+    const out = {
+      ...body,
+      title: d.title.trim(), description: d.description, mandatory: d.mandatory,
+      // type-specific settings of user/group and relation columns are left as they are
+      ...(editable ? kindFields(type, subtype, d) : {}),
+    }
+    return d.width === undefined ? out : withWidth(out, d.width)
+  })
+}
+
+/** Save a column width (null = automatic), keeping everything else. */
+export function setColumnWidth(acc: Account, node: NodeMeta, columnId: number, width: number | null): Promise<Column> {
+  return patchColumn(acc, node, columnId, (body) => withWidth(body, width))
+}
+
+/** Description and column order (API v2; see ocsUsable). */
+export async function updateTableV2(acc: Account, node: NodeMeta, patch: { description?: string; columnOrder?: number[] }): Promise<void> {
+  if (!canManage(node)) throw new Error('no manage permission')
+  await before(acc)
+  const t = await clientFor(acc).updateTableV2(node.id, {
+    ...(patch.description !== undefined ? { description: patch.description } : {}),
+    ...(patch.columnOrder ? { columnSettings: patch.columnOrder.map((columnId, order) => ({ columnId, order })) } : {}),
+  })
+  await storeNode(acc, tableToNode(acc.id, acc.userId, t, node))
 }
 
 export async function deleteColumn(acc: Account, node: NodeMeta, columnId: number): Promise<void> {

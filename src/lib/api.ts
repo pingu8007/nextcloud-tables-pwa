@@ -170,6 +170,15 @@ export class TablesClient {
   deleteColumn(columnId: number) {
     return this.req<Column>(`${this.v1}/columns/${columnId}`, { method: 'DELETE' })
   }
+  /**
+   * API v2 (OCS) table update: description and column order, which v1 cannot set. Fields
+   * left out are kept. Cross-origin it needs CORS for OCS (see ocsInit).
+   */
+  async updateTableV2(tableId: number, body: { description?: string; columnSettings?: { columnId: number; order: number }[] }) {
+    const r = await this.req<{ ocs: { data: ApiTable } }>(`/ocs/v2.php/apps/tables/api/2/tables/${tableId}?format=json`,
+      { method: 'PUT', body }, { 'OCS-APIRequest': 'true' })
+    return r.ocs.data
+  }
   /** v1 treats a missing `archived` as false, so every field is always sent. */
   updateTable(tableId: number, t: { title: string; emoji: string | null; archived: boolean }) {
     return this.req<ApiTable>(`${this.v1}/tables/${tableId}`, { method: 'PUT', body: t })

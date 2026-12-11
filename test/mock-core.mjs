@@ -118,6 +118,16 @@ export function handle(state, req, { cors = false, redirectUri = '' } = {}) {
   if (p.startsWith('/ocs/')) {
     if (req.method === 'OPTIONS') return send(cors ? 204 : 405, undefined, corsProxy)
     if (!cors) return send(404, { message: 'no' })
+    const tm = p.match(/^\/ocs\/v2\.php\/apps\/tables\/api\/2\/tables\/(\d+)$/)
+    if (req.method === 'PUT' && tm) {
+      const t = state.tables.find((x) => x.id === Number(tm[1]))
+      if (!t) return send(404, { ocs: { meta: { status: 'failure' }, data: { message: 'not found' } } }, corsProxy)
+      const j = body ? JSON.parse(body) : {}
+      // v2: fields left out are kept
+      if (j.description != null) t.description = j.description
+      if (j.columnSettings) t.columnOrder = j.columnSettings.map(({ columnId, order }) => ({ columnId, order }))
+      return send(200, { ocs: { meta: { status: 'ok' }, data: t } }, corsProxy)
+    }
     return send(200, { ocs: { meta: { status: 'ok' }, data: { tables: state.tables.map((t) => ({ ...t, views: state.views.filter((v) => v.tableId === t.id) })), views: [] } } }, corsProxy)
   }
 

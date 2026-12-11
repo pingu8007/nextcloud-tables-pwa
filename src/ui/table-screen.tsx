@@ -1,4 +1,6 @@
-import { canManage } from '../lib/structure'
+import { canManage, savedWidth, setColumnWidth, WIDTH_MAX, WIDTH_MIN } from '../lib/structure'
+import { usePrefs } from './prefs'
+import { errorText } from './table-dialogs'
 import { TableSettingsDialog } from './table-dialogs'
 import { ColumnDialog } from './column-dialog'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
@@ -202,15 +204,52 @@ export function TableScreen({ acc, node, sync, online }: { acc: Account; node: N
   const columns = result?.columns ?? []
   // Widths are refitted after every sync. To keep the grid still, a column grows when its
   // content needs it but shrinks only by a clear margin.
+  // A width saved on the server (web interface, or dragged here) wins unless the device
+  // prefers automatic widths; a column being dragged shows the dragged width.
   const shown = useRef(new Map<number, number>())
   const fitted = result?.widths
+  const prefs = usePrefs()
+  const [dragged, setDragged] = useState<Record<number, number>>({})
   const widths = useMemo(() => columns.map((c) => {
+    if (dragged[c.id] !== undefined) return dragged[c.id]
+    const saved = prefs.forceAutoWidth ? null : savedWidth(c)
+    if (saved !== null) return saved
     const next = fitted?.[c.id] ?? columnWidth(c)
     const prev = shown.current.get(c.id)
     const w = prev !== undefined && next < prev && prev - next < SHRINK_MARGIN ? prev : next
     shown.current.set(c.id, w)
     return w
-  }), [columns, fitted])
+  }), [columns, fitted, prefs.forceAutoWidth, dragged])
+  // once the server has the dragged width, the override is no longer needed
+  useEffect(() => {
+    setDragged((d) => {
+      const left = Object.fromEntries(Object.entries(d).filter(([id]) => savedWidth(columns.find((c) => c.id === Number(id)) ?? {}) !== d[Number(id)]))
+      return Object.keys(left).length === Object.keys(d).length ? d : left
+    })
+  }, [columns])
+  const canResize = prefs.dragResize && !prefs.forceAutoWidth && canManage(node) && online && !sync?.unreachable
+  const [resizeError, setResizeError] = useState<string | null>(null)
+  const startResize = (e: PointerEvent, c: Column, startW: number) => {
+    e.preventDefault(); e.stopPropagation()
+    const el = e.currentTarget as HTMLElement
+    el.setPointerCapture(e.pointerId)
+    const x0 = e.clientX
+    let w = startW
+    const move = (ev: PointerEvent) => {
+      w = Math.round(Math.min(WIDTH_MAX, Math.max(WIDTH_MIN, startW + ev.clientX - x0)))
+      setDragged((d) => ({ ...d, [c.id]: w }))
+    }
+    const up = () => {
+      el.removeEventListener('pointermove', move); el.removeEventListener('pointerup', up); el.removeEventListener('pointercancel', up)
+      if (w === startW) return setDragged(({ [c.id]: _, ...rest }) => rest)
+      setResizeError(null)
+      setColumnWidth(acc, node, c.id, w).catch((err) => {
+        setDragged(({ [c.id]: _, ...rest }) => rest)
+        setResizeError(`欄寬未儲存：${errorText(err)}`)
+      })
+    }
+    el.addEventListener('pointermove', move); el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up)
+  }
   const totalW = widths.reduce((a, b) => a + b, 0)
   // sticky offsets of the frozen columns; the requested count is reduced on narrow screens
   const { frozen, lefts } = useMemo(() => {
@@ -330,6 +369,7 @@ export function TableScreen({ acc, node, sync, online }: { acc: Account; node: N
         {node.syncError && <span class="err">{node.syncError}</span>}
         {sync?.running && sync.progress && <span>同步中：{sync.progress}</span>}
         {sync?.error && !sync.running && <span class="err">{sync.error}</span>}
+        {resizeError && <span class="err">{resizeError}</span>}
       </div>
       {loadError ? (
         <div class="empty" role="alert">
@@ -363,6 +403,10 @@ export function TableScreen({ acc, node, sync, online }: { acc: Account; node: N
                     aria-sort={s ? (s.mode === 'ASC' ? 'ascending' : 'descending') : 'none'} title={c.description || c.title}>
                     <span>{c.title}</span>
                     {s && <Icon name={s.mode === 'ASC' ? 'up' : 'down'} size={16} />}
+                    {canResize && c.id > 0 && (
+                      <span class="col-resize" role="separator" aria-orientation="vertical" aria-label={`調整「${c.title}」欄寬`}
+                        onPointerDown={(e) => startResize(e as unknown as PointerEvent, c, widths[ci])} onClick={(e) => e.stopPropagation()} />
+                    )}
                   </div>
                 )
               })}
