@@ -6,6 +6,7 @@ import { Icon } from './icons'
 import { Modal } from './modal'
 import { Navigation } from './nav'
 import { readOnlyReasons } from './read-only'
+import { NewTableDialog } from './table-dialogs'
 import { fullSync, startScheduler } from './scheduler'
 import { Settings } from './settings'
 import { useAccounts, useNodes, useOnline, useRoute, useSyncState } from './store'
@@ -50,6 +51,7 @@ export function App() {
   const [addAccount, setAddAccount] = useState<null | { server?: string; user?: string; mode?: 'oauth' | 'token' }>(null)
   const [settings, setSettings] = useState(false)
   const [roInfo, setRoInfo] = useState(false)
+  const [newTableFor, setNewTableFor] = useState<Account | null>(null)
   const [toast, setToast] = useState<string | null>(null)
   const [updateReady, setUpdateReady] = useState(false)
 
@@ -120,7 +122,8 @@ export function App() {
       <div id="body">
         {accounts && !ncLocked && (
           <Navigation accounts={accounts} nodes={nodes} sync={sync} current={route} onSelect={select}
-            onAddAccount={() => { setAddAccount({}); setNavOpen(false) }} onSettings={() => { setSettings(true); setNavOpen(false) }}
+            onAddAccount={() => { setAddAccount({}); setNavOpen(false) }}
+            onNewTable={(a) => { setNewTableFor(a); setNavOpen(false) }} online={online} onSettings={() => { setSettings(true); setNavOpen(false) }}
             open={navOpen} onClose={() => setNavOpen(false)} />
         )}
         <main id="app-content">
@@ -145,6 +148,10 @@ export function App() {
         </main>
       </div>
       {!isNextcloudBuild && addAccount && <AccountDialog initial={addAccount} onClose={() => { setAddAccount(null); fullSync(true) }} />}
+      {newTableFor && (
+        <NewTableDialog acc={newTableFor} onClose={() => setNewTableFor(null)}
+          onCreated={(key) => { setNewTableFor(null); select(key) }} />
+      )}
       {roInfo && roReasons.length > 0 && (
         <Modal title="只能檢視" onClose={() => setRoInfo(false)}
           footer={<button class="btn primary" onClick={() => setRoInfo(false)}>知道了</button>}>

@@ -1,0 +1,148 @@
+// Dialogs for creating a table and changing its title, emoji and archive state.
+import { useState } from 'preact/hooks'
+import { NetworkError } from '../lib/api'
+import { createTable, TABLE_TEMPLATES, updateTable } from '../lib/structure'
+import { describeError } from '../lib/sync'
+import type { Account, NodeMeta } from '../lib/types'
+import { Modal } from './modal'
+
+const QUICK_EMOJI = ['📋', '✅', '📊', '📅', '💼', '🏠', '📚', '🛒', '💡', '🎯', '🔧', '📝', '🧾', '⭐', '🎵', '🏝']
+const TITLE_MAX = 200 // Tables' Title value object
+
+export const errorText = (e: unknown) => e instanceof NetworkError ? '無法連線到伺服器，未儲存。' : `儲存失敗：${describeError(e)}`
+
+function EmojiField({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+  return (
+    <label class="field">
+      <span>圖示（emoji，選填）</span>
+      <input type="text" value={value} maxLength={16} style={{ width: '6em' }} onInput={(e) => onChange(e.currentTarget.value)} />
+      <div class="emoji-picks" role="group" aria-label="常用圖示">
+        {QUICK_EMOJI.map((e) => (
+          <button type="button" key={e} class={`emoji-pick${value === e ? ' active' : ''}`} onClick={() => onChange(value === e ? '' : e)} aria-pressed={value === e}>{e}</button>
+        ))}
+      </div>
+    </label>
+  )
+}
+
+export function NewTableDialog({ acc, onCreated, onClose }: { acc: Account; onCreated: (key: string) => void; onClose: () => void }) {
+  const [template, setTemplate] = useState('custom')
+  const [title, setTitle] = useState('')
+  const [emoji, setEmoji] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  const pick = (name: string) => {
+    const prev = TABLE_TEMPLATES.find((t) => t.name === template)!
+    const next = TABLE_TEMPLATES.find((t) => t.name === name)!
+    // follow the template while the user has not typed their own title or emoji
+    if (!title || title === (prev.name === 'custom' ? '' : prev.label)) setTitle(next.name === 'custom' ? '' : next.label)
+    if (!emoji || emoji === prev.emoji) setEmoji(next.emoji)
+    setTemplate(name)
+  }
+
+  const save = async () => {
+    if (!title.trim()) return setError('請輸入表格名稱。')
+    setBusy(true); setError(null)
+    try {
+      onCreated(await createTable(acc, title, emoji, template))
+    } catch (e) {
+      setError(errorText(e))
+      setBusy(false)
+    }
+  }
+
+  return (
+    <Modal title="新增表格" onClose={onClose} footer={
+      <>
+        <span class="spacer" />
+        <button class="btn" onClick={onClose}>取消</button>
+        <button class="btn primary" onClick={save} disabled={busy}>{busy ? '建立中…' : '建立'}</button>
+      </>
+    }>
+      {error && <div class="notice error" role="alert">{error}</div>}
+      <form onSubmit={(e) => { e.preventDefault(); save() }}>
+        <fieldset class="field">
+          <legend>範本</legend>
+          <div class="template-picks">
+            {TABLE_TEMPLATES.map((t) => (
+              <label key={t.name} class={`template-pick${template === t.name ? ' active' : ''}`}>
+                <input type="radio" name="template" value={t.name} checked={template === t.name} onChange={() => pick(t.name)} />
+                <span class="emoji">{t.emoji || '➕'}</span>{t.label}
+              </label>
+            ))}
+          </div>
+          {template !== 'custom' && <div class="hint">範本的欄位與範例資料由伺服器建立，欄位名稱會使用伺服器的語言。</div>}
+        </fieldset>
+        <label class="field">
+          <span>名稱</span>
+          <input type="text" value={title} maxLength={TITLE_MAX} required onInput={(e) => setTitle(e.currentTarget.value)} />
+        </label>
+        <EmojiField value={emoji} onChange={setEmoji} />
+      </form>
+    </Modal>
+  )
+}
+
+export function TableSettingsDialog({ acc, node, onClose }: { acc: Account; node: NodeMeta; onClose: () => void }) {
+  const [title, setTitle] = useState(node.title)
+  const [emoji, setEmoji] = useState(node.emoji ?? '')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [confirmArchive, setConfirmArchive] = useState(false)
+
+  const run = async (patch: Parameters<typeof updateTable>[2], close: boolean) => {
+    setBusy(true); setError(null)
+    try {
+      await updateTable(acc, node, patch)
+      if (close) onClose()
+    } catch (e) {
+      setError(errorText(e))
+    } finally {
+      setBusy(false)
+      setConfirmArchive(false)
+    }
+  }
+  const save = () => {
+    if (!title.trim()) return setError('請輸入表格名稱。')
+    if (title.trim() === node.title && emoji.trim() === (node.emoji ?? '')) return onClose()
+    return run({ title, emoji }, true)
+  }
+
+  return (
+    <Modal title="表格設定" onClose={onClose} footer={
+      <>
+        <span class="spacer" />
+        <button class="btn" onClick={onClose}>取消</button>
+        <button class="btn primary" onClick={save} disabled={busy}>{busy ? '儲存中…' : '儲存'}</button>
+      </>
+    }>
+      {error && <div class="notice error" role="alert">{error}</div>}
+      <form onSubmit={(e) => { e.preventDefault(); save() }}>
+        <label class="field">
+          <span>名稱</span>
+          <input type="text" value={title} maxLength={TITLE_MAX} required onInput={(e) => setTitle(e.currentTarget.value)} />
+        </label>
+        <EmojiField value={emoji} onChange={setEmoji} />
+      </form>
+      <section class="settings-section">
+        <h3>{node.archived ? '已封存' : '封存'}</h3>
+        <p class="hint">
+          {node.archived
+            ? '這個表格已封存，只在勾選「顯示已封存表格」時出現在清單中。取消封存後會回到清單。'
+            : '封存後，表格只在勾選「顯示已封存表格」時出現在清單中。資料不會刪除，可隨時取消封存。封存狀態對所有能看到這個表格的人都生效。'}
+        </p>
+        {node.archived
+          ? <button class="btn" disabled={busy} onClick={() => run({ archived: false }, false)}>取消封存</button>
+          : confirmArchive
+            ? <>
+                <span class="error-text" style={{ marginRight: '8px' }}>確定封存？</span>
+                <button class="btn" disabled={busy} onClick={() => run({ archived: true }, false)}>封存</button>
+                <button class="btn" onClick={() => setConfirmArchive(false)}>取消</button>
+              </>
+            : <button class="btn" disabled={busy} onClick={() => setConfirmArchive(true)}>封存表格</button>}
+        <p class="hint">本 app 不提供刪除表格；需要刪除時請使用 Nextcloud 網頁版。</p>
+      </section>
+    </Modal>
+  )
+}

@@ -1,3 +1,5 @@
+import { canManage } from '../lib/structure'
+import { TableSettingsDialog } from './table-dialogs'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
 import { getMeta, setMeta, tx, reqP } from '../lib/db'
 import { emit } from '../lib/bus'
@@ -40,6 +42,7 @@ export function TableScreen({ acc, node, sync, online }: { acc: Account; node: N
   const [gen, setGen] = useState(0)
   const [dialog, setDialog] = useState<null | 'filter' | 'sort'>(null)
   const [editing, setEditing] = useState<ViewRow | 'new' | null>(null)
+  const [structure, setStructure] = useState(false)
   const [searchText, setSearchText] = useState('')
   const chunks = useRef(new Map<number, ViewRow[]>())
   const loading = useRef(new Set<number>())
@@ -302,6 +305,12 @@ export function TableScreen({ acc, node, sync, online }: { acc: Account; node: N
           title={node.offline ? '已設為離線可用（背景同步）' : '設為離線可用（背景同步）'} aria-pressed={node.offline}>
           <Icon name="pin" size={18} />
         </button>
+        {canManage(node) && (
+          <button class="btn icon-only" onClick={() => setStructure(true)} disabled={!online || sync?.unreachable}
+            title={!online ? '離線時無法修改表格設定' : sync?.unreachable ? '無法連線到伺服器' : '表格設定'} aria-label="表格設定">
+            <Icon name="tune" size={18} />
+          </button>
+        )}
       </div>
       <div class="statusline" role="status">
         <span>{result ? `${count} / ${result.total} 列` : '載入中…'}</span>
@@ -358,6 +367,7 @@ export function TableScreen({ acc, node, sync, online }: { acc: Account; node: N
         <RowEditor acc={acc} node={node} columns={result.columns} row={editing === 'new' ? null : editing}
           canUpdate={canUpdate} canDelete={canDelete} online={online} unreachable={sync?.unreachable} onClose={() => setEditing(null)} />
       )}
+      {structure && <TableSettingsDialog acc={acc} node={node} onClose={() => setStructure(false)} />}
     </>
   )
 }

@@ -141,6 +141,28 @@ a { color: var(--color-primary); }
 }
 .nav-account .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .nav-account .err { color: var(--color-error); }
+.nav-account .nav-add { width: 28px; height: 28px; color: inherit; }
+.nav-account .nav-add:disabled { opacity: .35; }
+.emoji-picks { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+.emoji-pick {
+  width: 36px; height: 36px; border-radius: var(--border-radius); border: 1px solid transparent;
+  background: transparent; font-size: 20px; cursor: pointer;
+}
+.emoji-pick:hover { background: var(--color-background-hover); }
+.emoji-pick.active { border-color: var(--color-primary); background: var(--color-primary-light); }
+fieldset.field { border: 0; padding: 0; margin: 0 0 14px; }
+fieldset.field > legend { font-weight: 600; margin-bottom: 6px; padding: 0; }
+.template-picks { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 6px; margin-bottom: 6px; }
+.template-pick {
+  display: flex; align-items: center; gap: 8px; padding: 8px 10px; cursor: pointer;
+  border: 1px solid var(--color-border); border-radius: var(--border-radius-large);
+}
+.template-pick input { position: absolute; opacity: 0; pointer-events: none; }
+.template-pick.active { border-color: var(--color-primary); background: var(--color-primary-light); }
+.template-pick:focus-within { outline: 2px solid var(--color-primary); outline-offset: 1px; }
+.settings-section { border-top: 1px solid var(--color-border); margin-top: 8px; padding-top: 12px; }
+.settings-section h3 { margin: 0 0 6px; font-size: 15px; }
+.settings-section .hint { margin: 6px 0; }
 .nav-item {
   display: flex; align-items: center; gap: 10px;
   min-height: var(--clickable-area); padding: 0 10px;

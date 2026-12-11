@@ -24,13 +24,15 @@ function NodeItem({ n, active, child, onSelect }: { n: NodeMeta; active: boolean
   )
 }
 
-export function Navigation({ accounts, nodes, sync, current, onSelect, onAddAccount, onSettings, open, onClose }: {
+export function Navigation({ accounts, nodes, sync, current, onSelect, onAddAccount, onNewTable, online, onSettings, open, onClose }: {
   accounts: Account[]
   nodes: Record<string, NodeMeta[]>
   sync: Record<string, SyncState>
   current: string | null
   onSelect: (key: string) => void
   onAddAccount: () => void
+  onNewTable: (acc: Account) => void
+  online: boolean
   onSettings: () => void
   open: boolean
   onClose: () => void
@@ -61,6 +63,11 @@ export function Navigation({ accounts, nodes, sync, current, onSelect, onAddAcco
                   <span class="name" title={accountLabel(a)}>{accountLabel(a)}</span>
                   {a.authError && <span class="err" title={a.authError}><Icon name="alert" size={16} /></span>}
                   {st?.running && <span class="spin"><Icon name="refresh" size={14} /></span>}
+                  <button class="header-btn nav-add" onClick={() => onNewTable(a)}
+                    disabled={!online || !!st?.unreachable || !!a.authError}
+                    title={!online ? '離線時無法新增表格' : st?.unreachable ? '無法連線到伺服器' : a.authError ? '請先重新登入' : '新增表格'} aria-label="新增表格">
+                    <Icon name="plus" size={18} />
+                  </button>
                 </div>
                 {!collapsed[a.id] && (
                   <>

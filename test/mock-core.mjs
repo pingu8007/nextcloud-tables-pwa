@@ -38,6 +38,8 @@ export function createState() {
     views: [{ id: 5, title: '進行中', emoji: '🚧', tableId: 1, ownership: 'alice', ownerDisplayName: 'Alice', description: '', columns: [1, 2, 3, 4], columnSettings: [{ columnId: 1, order: 0, readonly: false, mandatory: false }, { columnId: 2, order: 1, readonly: false, mandatory: false }, { columnId: 3, order: 2, readonly: false, mandatory: false }, { columnId: 4, order: 3, readonly: false, mandatory: false }], sort: [{ columnId: 3, mode: 'DESC' }], filter: [[{ columnId: 2, operator: 'is-equal', value: '@selection-id-2' }]], isShared: false, onSharePermissions: null, rowsCount: 0 }],
     rows,
     nextRowId: 5000,
+    nextTableId: 100,
+    nextColumnId: 100,
     log: [],
     clock: 0,
   }
@@ -126,17 +128,18 @@ export function handle(state, req, { cors = false, redirectUri = '' } = {}) {
   }
   let m
   if (req.method === 'GET' && path === '/tables') return send(200, state.tables.map((t) => ({ ...t, views: state.views.filter((v) => v.tableId === t.id) })), corsV1)
-  if (req.method === 'GET' && (m = path.match(/^\/tables\/(\d+)\/columns$/))) return send(200, state.columns, corsV1)
+  if (req.method === 'GET' && (m = path.match(/^\/tables\/(\d+)\/columns$/))) return send(200, state.columns.filter((c) => c.tableId === Number(m[1])), corsV1)
   if (req.method === 'GET' && (m = path.match(/^\/views\/(\d+)\/columns$/))) {
     const v = state.views.find((x) => x.id === Number(m[1]))
     return send(200, state.columns.filter((c) => v.columns.includes(c.id)), corsV1)
   }
   if (req.method === 'GET' && (m = path.match(/^\/views\/(\d+)$/))) return send(200, state.views.find((x) => x.id === Number(m[1])), corsV1)
-  if (req.method === 'GET' && (m = path.match(/^\/tables\/(\d+)\/rows$/))) return send(200, page(state.rows), corsV1)
+  if (req.method === 'GET' && (m = path.match(/^\/tables\/(\d+)\/rows$/))) return send(200, page(state.rows.filter((r) => r.tableId === Number(m[1]))), corsV1)
   if (req.method === 'GET' && (m = path.match(/^\/views\/(\d+)\/rows$/))) return send(200, page(viewRows(state.views.find((x) => x.id === Number(m[1])))), corsV1)
   if (req.method === 'POST' && (m = path.match(/^\/(tables|views)\/(\d+)\/rows$/))) {
     const t = now(state)
-    const r = { id: state.nextRowId++, tableId: 1, createdBy: u, createdAt: t, lastEditBy: u, lastEditAt: t, data: [] }
+    const tableId = m[1] === 'tables' ? Number(m[2]) : state.views.find((v) => v.id === Number(m[2]))?.tableId ?? 1
+    const r = { id: state.nextRowId++, tableId, createdBy: u, createdAt: t, lastEditBy: u, lastEditAt: t, data: [] }
     setData(r, json.data)
     state.rows.push(r)
     return send(200, r, corsV1)
@@ -147,6 +150,34 @@ export function handle(state, req, { cors = false, redirectUri = '' } = {}) {
     if (req.method === 'GET') return send(200, r, corsV1)
     if (req.method === 'PUT') { setData(r, json.data); return send(200, r, corsV1) }
     if (req.method === 'DELETE') { state.rows = state.rows.filter((x) => x !== r); return send(200, r, corsV1) }
+  }
+  // ---- structure ----
+  if (req.method === 'POST' && path === '/tables') {
+    if (!json.title) return send(400, { message: 'title is required' }, corsV1)
+    const t = { id: state.nextTableId++, title: json.title, emoji: json.emoji ?? null, ownership: u, ownerDisplayName: u, description: '', archived: false, favorite: false, isShared: false, onSharePermissions: null, rowsCount: 0, columnOrder: [] }
+    state.tables.push(t)
+    if (json.template && json.template !== 'custom') {
+      // stand-in for a server template: one column and one row
+      const c = { ...state.columns[0], id: state.nextColumnId++, tableId: t.id, title: 'Task', mandatory: false }
+      state.columns.push(c)
+      const at = now(state)
+      state.rows.push({ id: state.nextRowId++, tableId: t.id, createdBy: u, createdAt: at, lastEditBy: u, lastEditAt: at, data: [{ columnId: c.id, value: 'First task' }] })
+      t.rowsCount = 1
+    }
+    return send(200, t, corsV1)
+  }
+  if ((m = path.match(/^\/tables\/(\d+)$/))) {
+    const t = state.tables.find((x) => x.id === Number(m[1]))
+    if (!t) return send(404, { message: 'Table not found' }, corsV1)
+    if (req.method === 'GET') return send(200, t, corsV1)
+    if (req.method === 'PUT') {
+      if (json.title !== undefined && json.title !== null) t.title = json.title
+      if (json.emoji !== undefined && json.emoji !== null) t.emoji = json.emoji
+      t.archived = json.archived ?? false // like Tables v1: a missing value unarchives
+      const { rowsCount, ...rest } = t // v1 answers without the row count
+      void rowsCount
+      return send(200, rest, corsV1)
+    }
   }
   if (req.method === 'DELETE' && (m = path.match(/^\/views\/(\d+)\/rows\/(\d+)$/))) {
     const r = state.rows.find((x) => x.id === Number(m[2]))

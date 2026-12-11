@@ -155,6 +155,15 @@ export class TablesClient {
     return this.req<ApiRow>(`${this.v1}/rows/${rowId}`, { method: 'DELETE' })
   }
 
+  // ---- structure (needs the manage permission on the table, except creating one) ----
+  createTable(title: string, emoji: string | null, template: string) {
+    return this.req<ApiTable>(`${this.v1}/tables`, { method: 'POST', body: { title, emoji, template } })
+  }
+  /** v1 treats a missing `archived` as false, so every field is always sent. */
+  updateTable(tableId: number, t: { title: string; emoji: string | null; archived: boolean }) {
+    return this.req<ApiTable>(`${this.v1}/tables/${tableId}`, { method: 'PUT', body: t })
+  }
+
   /**
    * Tables API v2 index (tables + views shared directly with the user). Cross-origin it only
    * works when the reverse proxy adds CORS headers for /ocs/v2.php/apps/tables/.
@@ -275,8 +284,8 @@ export function tableToNode(acc: string, userId: string, t: ApiTable, prev?: Nod
     archived: !!t.archived,
     favorite: !!t.favorite,
     permissions: effectivePermissions(userId, t),
-    rowsCount: t.rowsCount ?? 0,
-    columnOrder: t.columnOrder,
+    rowsCount: t.rowsCount ?? prev?.rowsCount ?? 0,
+    columnOrder: t.columnOrder ?? prev?.columnOrder,
     sort: t.sort ?? [],
     offline: prev?.offline ?? false,
     lastSyncedAt: prev?.lastSyncedAt,

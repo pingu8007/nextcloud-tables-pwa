@@ -14,6 +14,8 @@ A PWA client for [Nextcloud Tables][tables] that works offline for viewing
   refresh token) or app password
 - Tables and views: browse both; add, edit and delete rows in tables
   (needs a connection). Views are read-only
+- Create tables (blank or from a Tables template), rename them, change
+  their emoji, archive and unarchive them (needs a connection)
 - Offline viewing; filtering (AND/OR groups, magic values such as `@me` and
   `@datetime-date-today`), multi-column sorting and search keep working
   offline
@@ -255,6 +257,7 @@ src/
     auth.ts       app password / OAuth login, refresh-token rotation (Web Locks across tabs and the SW)
     db.ts         IndexedDB: accounts / nodes / columns / rows / members / meta
     edit.ts       row create/update/delete, sent to the server at once; the cache is updated from the answer
+    structure.ts  table create/rename/archive (no delete); needs the manage permission
     sync.ts       navigation list → paged download (500 rows/page); one sync per account (Web Locks)
     query.ts      offline filter/sort engine, following the Tables web frontend and ColumnsHelper.php
     values.ts     display, comparison, serialization and validation per column type
@@ -293,6 +296,15 @@ can report a connection while the server is unreachable (Wi-Fi without
 internet, a VPN down, the server down), so an account whose last sync could
 not reach its server is also read-only until a sync succeeds. The header
 then shows a 唯讀 badge; tapping it explains why.
+
+**Table structure.** Creating a table, renaming it and archiving it use the
+v1 API (CORS-enabled), so they work in the PWA too. Changing a table needs
+the manage permission (owner, or shared with manage). v1 treats a missing
+`archived` field as false, so the client always sends title, emoji and the
+current archive state together; otherwise renaming an archived table would
+unarchive it. Archiving is a property of the table and applies to everyone
+who can see it. Tables are never deleted from this app: deleting removes all
+rows, columns and views, and Tables has no trash.
 
 **Downloads.** Rows are downloaded in pages of 500 that overlap by one row.
 If the overlap does not match, rows moved between requests (for example,
@@ -334,8 +346,9 @@ locally and work offline.
   interface.
 - Safari and Firefox do not support Periodic Background Sync; pinned items
   refresh when the app is opened.
-- Editing columns or table structure, import/export and Contexts are not
-  supported yet.
+- Deleting tables is not offered (archive instead, or use the Nextcloud web
+  interface). Editing columns, import/export and Contexts are not supported
+  yet.
 
 ## Testing
 
