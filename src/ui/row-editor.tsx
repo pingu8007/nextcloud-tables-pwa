@@ -106,9 +106,13 @@ function Field({ c, value, readonly, error, onChange, remember }: {
       input = <input id={id} type="text" value={String(value ?? '')} maxLength={c.textMaxLength && c.textMaxLength > 0 ? c.textMaxLength : undefined}
         onInput={(e) => onChange(e.currentTarget.value)} />
   }
+  // "remember" controls are styled apart from the data (.mem-chip), so they are not mistaken for it
   const keep = remember && (
-    <input type="checkbox" class="remember" checked={remember.on} onChange={(e) => remember.toggle(e.currentTarget.checked)}
-      title="記住這一欄的值，填入下一筆" aria-label={`記住「${c.title}」的值，填入下一筆`} />
+    <label class={`mem-chip${remember.on ? ' on' : ''}`} title="記住這一欄的值，填入下一筆">
+      <input type="checkbox" class="remember" checked={remember.on} onChange={(e) => remember.toggle(e.currentTarget.checked)}
+        aria-label={`記住「${c.title}」的值，填入下一筆`} />
+      記住
+    </label>
   )
   // a check column shows its title next to its own box, unless the remember box needs the title row
   const inlineTitle = k === 'selection-check' && !readonly && !remember
@@ -236,7 +240,7 @@ export function RowEditor({ acc, node, columns, row, canUpdate, canDelete, onlin
     <Modal title={isNew ? '新增列' : `編輯列 #${row!.id}`} onClose={onClose} footer={
       <>
         {isNew && editable && (
-          <label class="checkbox again" title="儲存後保留對話框，繼續新增下一筆">
+          <label class={`mem-chip again${mem.again ? ' on' : ''}`} title="儲存後保留對話框，繼續新增下一筆">
             <input type="checkbox" checked={mem.again}
               onChange={(e) => updateMem(e.currentTarget.checked ? { again: true, fields: [], values: {} } : EMPTY_MEMORY)} />
             再做一筆
@@ -252,7 +256,7 @@ export function RowEditor({ acc, node, columns, row, canUpdate, canDelete, onlin
     }>
       {saveError && <div class="notice error" role="alert">{saveError}</div>}
       {isNew && added > 0 && !saveError && <div class="notice" role="status">已新增 {added} 筆，可以繼續輸入下一筆。</div>}
-      {isNew && mem.again && editable && <div class="hint" style={{ marginBottom: '10px' }}>勾選欄位名稱前的方框，該欄最後輸入的值會自動填入下一筆。</div>}
+      {isNew && mem.again && editable && <div class="hint" style={{ marginBottom: '10px' }}>勾選欄位名稱前的「記住」，該欄最後輸入的值會自動填入下一筆。</div>}
       {!editable && (readOnlyReasons(node, online, unreachable)[0] ? readOnlyReasons(node, online, unreachable) : ['你對這個表格沒有修改權限，只能檢視。'])
         .map((r) => <div class="notice" key={r}>{r}</div>)}
       <form ref={formRef} onSubmit={(e) => { e.preventDefault(); save() }}>
