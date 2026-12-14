@@ -47,6 +47,10 @@ A PWA client for [Nextcloud Tables][tables] that works offline for viewing
   interface, by dragging here, or in the column dialog) is used instead,
   unless the device is set to always fit widths
 - The classic Nextcloud look (blue header bar), with a dark theme
+- Header bar: table actions (add row, sync, offline pin, export, settings).
+  Add row and sync are always shown; the others appear in that order as the
+  width allows and otherwise sit in a "more" menu. The toolbar below holds
+  only viewing controls (search, filter, sort)
 
 The UI is in Traditional Chinese.
 

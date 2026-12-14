@@ -1,6 +1,8 @@
 import { canManage, canManageView, savedWidth, setColumnWidth, WIDTH_MAX, WIDTH_MIN } from '../lib/structure'
 import { ViewDialog, type ViewDialogMode } from './view-dialog'
 import { ExportDialog } from './export-dialog'
+import type { HeaderAction, HeaderActions } from './header-actions'
+import { readOnlyReasons } from './read-only'
 import { usePrefs } from './prefs'
 import { errorText } from './table-dialogs'
 import { TableSettingsDialog } from './table-dialogs'
@@ -41,7 +43,11 @@ function relTime(t?: number) {
   return `${new Date(t).toLocaleDateString()} 同步`
 }
 
-export function TableScreen({ acc, node, sync, online }: { acc: Account; node: NodeMeta; sync?: SyncState; online: boolean }) {
+export function TableScreen({ acc, node, sync, online, onActions }: {
+  acc: Account; node: NodeMeta; sync?: SyncState; online: boolean
+  /** publishes the header actions of this table or view (null when it closes) */
+  onActions: (a: HeaderActions | null) => void
+}) {
   const [query, setQuery] = useState<LocalQuery | null>(null)
   const [result, setResult] = useState<Result | null>(null)
   const [gen, setGen] = useState(0)
@@ -329,6 +335,30 @@ export function TableScreen({ acc, node, sync, online }: { acc: Account; node: N
   const editedColumn = structure && typeof structure === 'object' && structure.column !== 'new'
     ? (result?.allColumns ?? []).find((c) => c.id === structure.column) : undefined
 
+  // header actions: add, then pin, export, settings
+  const connected = online && !sync?.unreachable
+  const notConnected = !online ? '離線時無法使用' : '無法連線到伺服器'
+  const addReason = !canCreate || node.type === 'view'
+    ? (readOnlyReasons(node, true)[0] ?? '你沒有新增資料的權限')
+    : !result || result.columns.length === 0 ? '這個表格還沒有欄位'
+    : !connected ? notConnected : undefined
+  const settings: HeaderAction | null = canManage(node)
+    ? { icon: 'tune', label: '表格設定', run: () => setStructure('table'), disabledReason: connected ? undefined : notConnected }
+    : canManageView(node)
+      ? { icon: 'tune', label: '視圖設定', run: () => setViewDialog({ kind: 'edit', view: node }), disabledReason: connected ? undefined : notConnected }
+      : null
+  const actions: HeaderActions = {
+    add: { icon: 'plus', label: '新增資料', run: () => setEditing('new'), disabledReason: addReason },
+    optional: [
+      { icon: 'pin', label: node.offline ? '取消離線可用' : '設為離線可用', run: togglePin, pressed: node.offline },
+      { icon: 'download', label: '匯出 CSV', run: () => setExporting(true), disabledReason: !result || result.total === 0 ? '沒有可匯出的資料' : undefined },
+      ...(settings ? [settings] : []),
+    ],
+  }
+  const actionsKey = JSON.stringify([addReason, node.offline, result?.total, settings?.label, settings?.disabledReason])
+  useEffect(() => { onActions(actions) }, [actionsKey])
+  useEffect(() => () => onActions(null), [])
+
   return (
     <>
       <div class="toolbar">
@@ -342,32 +372,6 @@ export function TableScreen({ acc, node, sync, online }: { acc: Account; node: N
         <button class="btn" onClick={() => setDialog('sort')} aria-label="排序">
           <Icon name="sort" size={18} /><span class="hide-sm">排序</span>{(query?.sort.length ?? 0) > 0 && <span class="count">{query!.sort.length}</span>}
         </button>
-        {canCreate && result && result.columns.length > 0 && (
-          <button class="btn primary" onClick={() => setEditing('new')} disabled={!online || sync?.unreachable}
-            title={!online ? '離線時無法編輯' : sync?.unreachable ? '無法連線到伺服器' : undefined}>
-            <Icon name="plus" size={18} />新增
-          </button>
-        )}
-        <button class={`btn icon-only${node.offline ? ' primary' : ''}`} onClick={togglePin}
-          title={node.offline ? '已設為離線可用（背景同步）' : '設為離線可用（背景同步）'} aria-pressed={node.offline}>
-          <Icon name="pin" size={18} />
-        </button>
-        <button class="btn icon-only" onClick={() => setExporting(true)} disabled={!result || result.total === 0}
-          title="匯出 CSV（離線也可使用）" aria-label="匯出 CSV">
-          <Icon name="download" size={18} />
-        </button>
-        {canManage(node) && (
-          <button class="btn icon-only" onClick={() => setStructure('table')} disabled={!online || sync?.unreachable}
-            title={!online ? '離線時無法修改表格設定' : sync?.unreachable ? '無法連線到伺服器' : '表格設定'} aria-label="表格設定">
-            <Icon name="tune" size={18} />
-          </button>
-        )}
-        {canManageView(node) && (
-          <button class="btn icon-only" onClick={() => setViewDialog({ kind: 'edit', view: node })} disabled={!online || sync?.unreachable}
-            title={!online ? '離線時無法修改視圖設定' : sync?.unreachable ? '無法連線到伺服器' : '視圖設定'} aria-label="視圖設定">
-            <Icon name="tune" size={18} />
-          </button>
-        )}
       </div>
       <div class="statusline" role="status">
         <span>{result ? `${count} / ${result.total} 列` : '載入中…'}</span>

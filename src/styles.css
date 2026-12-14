@@ -94,18 +94,29 @@ a { color: var(--color-primary); }
 #header .brand .logo::after { content: ''; position: absolute; inset: 5px; border-radius: 50%; background: #fff; }
 #header .title { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; }
 #header .title-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; opacity: .92; }
-.ro-badge {
-  flex: none; display: inline-flex; align-items: center; gap: 4px;
-  height: 26px; padding: 0 10px; border-radius: 13px; cursor: pointer;
-  border: 1px solid rgba(255, 255, 255, .6); background: rgba(255, 255, 255, .12);
-  color: inherit; font: inherit; font-size: 13px;
-}
-#header .title .info-btn, #header .title .fav-btn { flex: none; width: 32px; height: 32px; }
+#header { position: relative; }
+#header .header-btn { flex: none; }
+#header .header-btn.small { width: 36px; height: 36px; }
+#header .header-btn.pressed { background: rgba(255, 255, 255, .28); }
+#header .title { gap: 2px; }
 #header .title .fav-btn.on { color: #ffcc00; }
 #header .title .fav-btn:disabled { opacity: 1; cursor: default; }
 #header .title .fav-btn:disabled:not(.on) { opacity: .5; }
-.nav-item .meta .fav { color: #e5a800; display: inline-flex; }
-.ro-badge:hover, .ro-badge:focus-visible { background: rgba(255, 255, 255, .25); outline: none; }
+/* "more" menu for header buttons that do not fit */
+.header-menu {
+  position: absolute; top: calc(100% - 4px); right: 6px; z-index: 40; min-width: 220px; padding: 6px;
+  background: var(--color-main-background); color: var(--color-main-text);
+  border-radius: var(--border-radius-large); box-shadow: 0 4px 18px rgba(0, 0, 0, .25);
+}
+.header-menu button {
+  display: flex; align-items: center; gap: 12px; width: 100%; min-height: 44px; padding: 6px 12px;
+  border: 0; background: transparent; color: inherit; font: inherit; text-align: left; border-radius: var(--border-radius); cursor: pointer;
+}
+.header-menu button:hover:not(:disabled), .header-menu button:focus-visible { background: var(--color-background-hover); outline: none; }
+.header-menu button.on { color: var(--color-primary-element, var(--color-primary)); font-weight: 600; }
+.header-menu button:disabled { opacity: .55; cursor: default; }
+.header-menu small { display: block; font-size: 12px; color: var(--color-text-maxcontrast); font-weight: 400; }
+
 .header-btn {
   width: var(--clickable-area); height: var(--clickable-area);
   display: inline-flex; align-items: center; justify-content: center;
@@ -417,7 +428,6 @@ code { background: var(--color-background-dark); padding: 1px 4px; border-radius
   .hide-sm { display: none; }
   .toolbar { padding: 6px 8px; gap: 6px; }
   .toolbar .btn { padding: 0 10px; }
-  #header .brand span { display: none; }
 }
 
 @media (min-width: 1025px) { .menu-toggle { display: none; } }

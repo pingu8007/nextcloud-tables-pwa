@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'preact/hooks'
+import { useEffect, useRef, useState } from 'preact/hooks'
 import { completeOAuth } from '../lib/auth'
 import type { Account } from '../lib/types'
 import { AccountDialog } from './account-dialog'
@@ -13,6 +13,7 @@ import { fullSync, startScheduler } from './scheduler'
 import { Settings } from './settings'
 import { useAccounts, useNodes, useOnline, useRoute, useSyncState } from './store'
 import { TableScreen } from './table-screen'
+import type { HeaderAction, HeaderActions } from './header-actions'
 import { getSessionState, isNextcloudBuild, loginUrl, ncConfig, onSessionState } from '../nextcloud'
 
 const nc = isNextcloudBuild ? ncConfig() : null
@@ -50,6 +51,25 @@ export function App() {
   const online = useOnline()
   const [route, go] = useRoute()
   const [navOpen, setNavOpen] = useState(false)
+  const [actions, setActions] = useState<HeaderActions | null>(null)
+  const [moreOpen, setMoreOpen] = useState(false)
+  // header width, to decide which optional buttons and the app name fit
+  const headerRef = useRef<HTMLElement>(null)
+  const [headerW, setHeaderW] = useState(0)
+  useEffect(() => {
+    const el = headerRef.current
+    if (!el) return
+    const ro = new ResizeObserver(() => setHeaderW(el.clientWidth))
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [])
+  useEffect(() => {
+    if (!moreOpen) return
+    const close = (e: Event) => { if (!(e.target as Element).closest?.('.header-menu, .more-btn')) setMoreOpen(false) }
+    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') setMoreOpen(false) }
+    addEventListener('pointerdown', close); addEventListener('keydown', esc)
+    return () => { removeEventListener('pointerdown', close); removeEventListener('keydown', esc) }
+  }, [moreOpen])
   const [addAccount, setAddAccount] = useState<null | { server?: string; user?: string; mode?: 'oauth' | 'token' }>(null)
   const [settings, setSettings] = useState(false)
   const [roInfo, setRoInfo] = useState(false)
@@ -98,50 +118,88 @@ export function App() {
 
   const roReasons = node && !ncLocked ? readOnlyReasons(node, online, sync[node.acc]?.unreachable) : []
 
+  const shownActions = node && !ncLocked ? actions : null
+  // favorites can only be changed through OCS (API v2)
+  const favButton = (() => {
+    if (!node || ncLocked) return null
+    const a = accounts?.find((x) => x.id === node.acc)
+    const can = !!a && ocsUsable(a) && online && !sync[node.acc]?.unreachable
+    if (!can && !node.favorite) return null
+    const why = !a || !ocsUsable(a) ? '這台伺服器沒有開放跨來源使用 OCS，無法在這裡變更我的最愛'
+      : !online || sync[node.acc]?.unreachable ? '連線後才能變更我的最愛' : null
+    return (
+      <button class={`header-btn small fav-btn${node.favorite ? ' on' : ''}`} disabled={!can} aria-pressed={node.favorite}
+        title={why ?? (node.favorite ? '從我的最愛移除' : '加入我的最愛')} aria-label={node.favorite ? '從我的最愛移除' : '加入我的最愛'}
+        onClick={() => setFavorite(a!, node, !node.favorite).catch((e) => setFavError(errorText(e)))}>
+        <Icon name={node.favorite ? 'star' : 'star-outline'} size={20} />
+      </button>
+    )
+  })()
+  // what fits: the title keeps at least TITLE_MIN; optional buttons come in their order,
+  // then the app name next to the sidebar button
+  const layout = (() => {
+    const BTN = 44 + 4, SMALL = 36 + 8, TITLE_MIN = 120, BRAND = 116
+    const narrow = typeof matchMedia === 'function' && matchMedia('(max-width: 1024px)').matches
+    let free = headerW - 8 - TITLE_MIN - (narrow ? BTN : 0) - BTN /* sync */ - (online ? 0 : BTN)
+    if (node && !ncLocked) {
+      free -= SMALL * ((favButton ? 1 : 0) + (node.description?.trim() ? 1 : 0) + (roReasons.length ? 1 : 0))
+    }
+    const n = shownActions?.optional.length ?? 0
+    if (shownActions) free -= BTN // add
+    let fit = 0
+    while (fit < n && (fit + 1) * BTN + (fit + 1 < n ? BTN : 0) <= free) fit++
+    const used = fit * BTN + (fit < n ? BTN : 0)
+    return { fit, brand: headerW > 0 && free - used >= BRAND }
+  })()
+
   return (
     <>
-      <header id="header">
+      <header id="header" ref={headerRef}>
         <button class="header-btn menu-toggle" onClick={() => setNavOpen((o) => !o)}
           aria-label={authProblems > 0 ? '選單（有帳號需要重新登入）' : '選單'} aria-expanded={navOpen}>
           <Icon name="menu" />
           {authProblems > 0 && <span class="dot" />}
         </button>
-        {nc
+        {layout.brand && (nc
           ? <a class="brand" href={nc.home} title="回到 Nextcloud"><Icon name="table" size={24} /><span>Tables</span></a>
-          : <div class="brand"><Icon name="table" size={24} /><span>Tables</span></div>}
+          : <div class="brand"><Icon name="table" size={24} /><span>Tables</span></div>)}
         <div class="title">
+          {favButton}
           {node && !ncLocked && <span class="title-text">{`${node.emoji ?? ''} ${node.title}`}</span>}
-          {node && !ncLocked && (() => {
-            // favorites can only be changed through OCS (API v2)
-            const acc = accounts?.find((a) => a.id === node.acc)
-            const can = !!acc && ocsUsable(acc) && online && !sync[node.acc]?.unreachable
-            if (!can && !node.favorite) return null
-            const why = !acc || !ocsUsable(acc) ? '這台伺服器沒有開放跨來源使用 OCS，無法在這裡變更我的最愛'
-              : !online || sync[node.acc]?.unreachable ? '連線後才能變更我的最愛' : null
-            return (
-              <button class={`header-btn fav-btn${node.favorite ? ' on' : ''}`} disabled={!can} aria-pressed={node.favorite}
-                title={why ?? (node.favorite ? '從我的最愛移除' : '加入我的最愛')} aria-label={node.favorite ? '從我的最愛移除' : '加入我的最愛'}
-                onClick={() => setFavorite(acc!, node, !node.favorite).catch((e) => setFavError(errorText(e)))}>
-                <Icon name={node.favorite ? 'star' : 'star-outline'} size={20} />
-              </button>
-            )
-          })()}
           {node && !ncLocked && node.description?.trim() && (
-            <button class="header-btn info-btn" onClick={() => setDescInfo(true)} aria-haspopup="dialog" title="說明" aria-label="說明">
+            <button class="header-btn small" onClick={() => setDescInfo(true)} aria-haspopup="dialog" title="說明" aria-label="說明">
               <Icon name="info" size={20} />
             </button>
           )}
           {roReasons.length > 0 && (
-            <button class="ro-badge" onClick={() => setRoInfo(true)} aria-haspopup="dialog" title="為什麼只能檢視？">
-              <Icon name="lock" size={14} />唯讀
+            <button class="header-btn small" onClick={() => setRoInfo(true)} aria-haspopup="dialog" title="唯讀（點擊查看原因）" aria-label="唯讀，查看原因">
+              <Icon name="lock" size={20} />
             </button>
           )}
         </div>
         {!online && <span class="header-btn" title="離線中" role="img" aria-label="離線中"><Icon name="cloud-off" /></span>}
+        {shownActions && <ActionButton a={shownActions.add} />}
         <button class={`header-btn${anyRunning ? ' spin' : ''}`} onClick={() => fullSync(true, true)} disabled={!online}
           title="立即同步" aria-label="立即同步">
           <Icon name="refresh" />
         </button>
+        {shownActions?.optional.slice(0, layout.fit).map((a) => <ActionButton key={a.label} a={a} />)}
+        {shownActions && layout.fit < shownActions.optional.length && (
+          <button class="header-btn more-btn" onClick={() => setMoreOpen((o) => !o)} aria-haspopup="menu" aria-expanded={moreOpen} title="更多功能" aria-label="更多功能">
+            <Icon name="dots" />
+          </button>
+        )}
+        {moreOpen && shownActions && (
+          <div class="header-menu" role="menu">
+            {shownActions.optional.slice(layout.fit).map((a) => (
+              <button key={a.label} role="menuitem" class={a.pressed ? 'on' : ''} disabled={!!a.disabledReason}
+                onClick={() => { setMoreOpen(false); a.run() }}>
+                <Icon name={a.icon} size={20} />
+                <span>{a.label}{a.disabledReason && <small>{a.disabledReason}</small>}</span>
+              </button>
+            ))}
+          </div>
+        )}
       </header>
       <div id="body">
         {accounts && !ncLocked && (
@@ -160,7 +218,7 @@ export function App() {
               <button class="btn primary" onClick={() => setAddAccount({})}><Icon name="plus" size={18} />新增帳號</button>
             </div>
           ) : node && acc ? (
-            <TableScreen key={node.key} acc={acc} node={node} sync={sync[acc.id]} online={online} />
+            <TableScreen key={node.key} acc={acc} node={node} sync={sync[acc.id]} online={online} onActions={setActions} />
           ) : (
             <div class="empty">
               <Icon name="table" size={64} />
@@ -203,5 +261,14 @@ export function App() {
         <div class="toast" role="status">有新版本可用<button onClick={() => window.dispatchEvent(new Event('nct-apply-update'))}>重新載入</button></div>
       )}
     </>
+  )
+}
+
+function ActionButton({ a }: { a: HeaderAction }) {
+  return (
+    <button class={`header-btn${a.pressed ? ' pressed' : ''}`} onClick={a.run} disabled={!!a.disabledReason}
+      title={a.disabledReason ? `${a.label}：${a.disabledReason}` : a.label} aria-label={a.label} aria-pressed={a.pressed}>
+      <Icon name={a.icon} />
+    </button>
   )
 }
