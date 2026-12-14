@@ -137,8 +137,10 @@ export async function setMeta(key: string, value: unknown) {
 
 /** Remove everything belonging to an account. */
 export async function purgeAccount(acc: string) {
-  await tx(['accounts', 'nodes', 'columns', 'rows', 'members'], 'readwrite', (t) => {
+  await tx(['accounts', 'nodes', 'columns', 'rows', 'members', 'meta'], 'readwrite', (t) => {
     t.objectStore('accounts').delete(acc)
+    // values remembered for "再做一筆" (entry-memory.ts)
+    t.objectStore('meta').delete(IDBKeyRange.bound(`entry:${acc}|`, `entry:${acc}|\uffff`))
     const range = IDBKeyRange.bound(`${acc}|`, `${acc}|\uffff`)
     t.objectStore('nodes').delete(range)
     t.objectStore('columns').delete(range)

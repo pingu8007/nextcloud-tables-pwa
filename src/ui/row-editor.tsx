@@ -1,6 +1,7 @@
-import { useState } from 'preact/hooks'
+import { useEffect, useRef, useState } from 'preact/hooks'
 import { NetworkError } from '../lib/api'
 import { createRow, deleteRow, updateRow } from '../lib/edit'
+import { EMPTY_MEMORY, loadEntryMemory, saveEntryMemory, type EntryMemory } from '../lib/entry-memory'
 import { describeError } from '../lib/sync'
 import type { Account, CellValue, Column, NodeMeta, ViewRow } from '../lib/types'
 import {
@@ -11,8 +12,10 @@ import { readOnlyReasons } from './read-only'
 
 const READONLY_KINDS = new Set(['usergroup', 'relation', 'unknown'])
 
-function Field({ c, value, readonly, error, onChange }: {
+function Field({ c, value, readonly, error, onChange, remember }: {
   c: Column; value: CellValue; readonly: boolean; error: string | null; onChange: (v: CellValue) => void
+  /** "再做一筆": a box to keep this field's value for the next row */
+  remember?: { on: boolean; toggle: (on: boolean) => void }
 }) {
   const k = kindOf(c)
   const id = `f${c.id}`
@@ -86,7 +89,7 @@ function Field({ c, value, readonly, error, onChange }: {
     }
     case 'selection-check':
       input = (
-        <label class="checkbox"><input id={id} type="checkbox" checked={checkValue(value)} onChange={(e) => onChange(e.currentTarget.checked ? 'true' : 'false')} />{c.title}</label>
+        <label class="checkbox"><input id={id} type="checkbox" checked={checkValue(value)} onChange={(e) => onChange(e.currentTarget.checked ? 'true' : 'false')} />{remember ? '已勾選' : c.title}</label>
       )
       break
     case 'datetime':
@@ -103,9 +106,15 @@ function Field({ c, value, readonly, error, onChange }: {
       input = <input id={id} type="text" value={String(value ?? '')} maxLength={c.textMaxLength && c.textMaxLength > 0 ? c.textMaxLength : undefined}
         onInput={(e) => onChange(e.currentTarget.value)} />
   }
+  const keep = remember && (
+    <input type="checkbox" class="remember" checked={remember.on} onChange={(e) => remember.toggle(e.currentTarget.checked)}
+      title="記住這一欄的值，填入下一筆" aria-label={`記住「${c.title}」的值，填入下一筆`} />
+  )
+  // a check column shows its title next to its own box, unless the remember box needs the title row
+  const inlineTitle = k === 'selection-check' && !readonly && !remember
   return (
     <div class="field" style={{ marginBottom: '14px' }}>
-      {k !== 'selection-check' || readonly ? <label for={id} style={{ display: 'block', fontWeight: 600, marginBottom: '4px' }}>{c.title}{c.mandatory ? ' *' : ''}</label> : null}
+      {!inlineTitle && <div class="field-head">{keep}<label for={id} style={{ display: 'block', fontWeight: 600, marginBottom: '4px' }}>{c.title}{c.mandatory ? ' *' : ''}</label></div>}
       {input}
       {c.description && <div class="hint">{c.description}</div>}
       {error && <div class="error-text">{error}</div>}
@@ -127,11 +136,36 @@ export function RowEditor({ acc, node, columns, row, canUpdate, canDelete, onlin
 }) {
   const isNew = row === null
   const connected = online && !unreachable
+  const blank = (mem: EntryMemory) => {
+    const v: Record<number, CellValue> = {}
+    for (const c of columns) v[c.id] = mem.fields.includes(c.id) && c.id in mem.values ? mem.values[c.id] : defaultValue(c)
+    return v
+  }
   const [values, setValues] = useState<Record<number, CellValue>>(() => {
     const v: Record<number, CellValue> = {}
     for (const c of columns) v[c.id] = isNew ? defaultValue(c) : row!.cells[c.id] ?? null
     return v
   })
+  // "再做一筆" (new rows only): kept per table or view, see entry-memory.ts
+  const [mem, setMem] = useState<EntryMemory>(EMPTY_MEMORY)
+  const [added, setAdded] = useState(0)
+  const touched = useRef(new Set<number>())
+  const formRef = useRef<HTMLFormElement>(null)
+  useEffect(() => {
+    if (!isNew) return
+    loadEntryMemory(node.key).then((m) => {
+      setMem(m)
+      // fill remembered values into fields the user has not typed into yet
+      if (m.again) {
+        const b = blank(m)
+        setValues((x) => Object.fromEntries(Object.entries(x).map(([id, v]) => [id, touched.current.has(Number(id)) ? v : b[Number(id)]])))
+      }
+    })
+  }, [])
+  const updateMem = (m: EntryMemory) => {
+    setMem(m)
+    saveEntryMemory(node.key, m).catch(() => {})
+  }
   const [errors, setErrors] = useState<Record<number, string | null>>({})
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -142,12 +176,12 @@ export function RowEditor({ acc, node, columns, row, canUpdate, canDelete, onlin
     !!node.columnSettings?.find((s) => s.columnId === c.id)?.readonly || (!isNew && !canUpdate) || !connected
 
   /** Edits go to the server right away; on failure the dialog stays open with the input intact. */
-  const run = async (fn: () => Promise<unknown>) => {
+  const run = async (fn: () => Promise<unknown>, after: () => void = onClose) => {
     setBusy(true)
     setSaveError('')
     try {
       await fn()
-      onClose()
+      after()
     } catch (e) {
       setSaveError(e instanceof NetworkError ? '無法連線到伺服器，變更未儲存。' : `儲存失敗：${describeError(e)}`)
     } finally {
@@ -170,7 +204,21 @@ export function RowEditor({ acc, node, columns, row, canUpdate, canDelete, onlin
     if (isNew) {
       const cells: Record<number, CellValue> = {}
       for (const c of columns) if (!readonlyOf(c)) cells[c.id] = normalizeLocal(c, values[c.id])
-      return run(() => createRow(acc, node, columns, cells))
+      if (!mem.again) return run(() => createRow(acc, node, columns, cells))
+      // add another: remember the checked fields, then start a fresh row
+      return run(() => createRow(acc, node, columns, cells), () => {
+        const next: EntryMemory = { ...mem, values: { ...mem.values } }
+        for (const id of mem.fields) if (id in cells) next.values[id] = cells[id]
+        updateMem(next)
+        touched.current.clear()
+        setValues(blank(next))
+        setErrors({})
+        setAdded((n) => n + 1)
+        requestAnimationFrame(() => {
+          formRef.current?.closest('.modal')?.querySelector('.modal-body')?.scrollTo({ top: 0 })
+          formRef.current?.querySelector<HTMLElement>('input:not(.remember), textarea, select, .stars-input button')?.focus()
+        })
+      })
     }
     const changed: Record<number, CellValue> = {}
     for (const c of columns) {
@@ -187,6 +235,13 @@ export function RowEditor({ acc, node, columns, row, canUpdate, canDelete, onlin
   return (
     <Modal title={isNew ? '新增列' : `編輯列 #${row!.id}`} onClose={onClose} footer={
       <>
+        {isNew && editable && (
+          <label class="checkbox again" title="儲存後保留對話框，繼續新增下一筆">
+            <input type="checkbox" checked={mem.again}
+              onChange={(e) => updateMem(e.currentTarget.checked ? { again: true, fields: [], values: {} } : EMPTY_MEMORY)} />
+            再做一筆
+          </label>
+        )}
         {!isNew && canDelete && connected && (confirmDelete
           ? <><span class="error-text">確定刪除？</span><button class="btn danger" disabled={busy} onClick={() => run(() => deleteRow(acc, node, row!.id))}>刪除</button><button class="btn" onClick={() => setConfirmDelete(false)}>取消</button></>
           : <button class="btn danger" onClick={() => setConfirmDelete(true)}>刪除</button>)}
@@ -196,12 +251,21 @@ export function RowEditor({ acc, node, columns, row, canUpdate, canDelete, onlin
       </>
     }>
       {saveError && <div class="notice error" role="alert">{saveError}</div>}
+      {isNew && added > 0 && !saveError && <div class="notice" role="status">已新增 {added} 筆，可以繼續輸入下一筆。</div>}
+      {isNew && mem.again && editable && <div class="hint" style={{ marginBottom: '10px' }}>勾選欄位名稱前的方框，該欄最後輸入的值會自動填入下一筆。</div>}
       {!editable && (readOnlyReasons(node, online, unreachable)[0] ? readOnlyReasons(node, online, unreachable) : ['你對這個表格沒有修改權限，只能檢視。'])
         .map((r) => <div class="notice" key={r}>{r}</div>)}
-      <form onSubmit={(e) => { e.preventDefault(); save() }}>
+      <form ref={formRef} onSubmit={(e) => { e.preventDefault(); save() }}>
         {columns.map((c) => (
           <Field key={c.id} c={c} value={values[c.id]} readonly={readonlyOf(c)} error={errors[c.id] ?? null}
-            onChange={(v) => setValues((x) => ({ ...x, [c.id]: v }))} />
+            onChange={(v) => { touched.current.add(c.id); setValues((x) => ({ ...x, [c.id]: v })) }}
+            remember={isNew && mem.again && !readonlyOf(c) ? {
+              on: mem.fields.includes(c.id),
+              // unchecking forgets the value
+              toggle: (on) => updateMem(on
+                ? { ...mem, fields: [...mem.fields, c.id] }
+                : { ...mem, fields: mem.fields.filter((x) => x !== c.id), values: Object.fromEntries(Object.entries(mem.values).filter(([id]) => Number(id) !== c.id)) }),
+            } : undefined} />
         ))}
         {!isNew && row && (
           <div class="hint">建立：{row.createdBy}，{row.createdAt}　最後編輯：{row.lastEditBy}，{row.lastEditAt}</div>

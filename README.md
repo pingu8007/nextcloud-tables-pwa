@@ -14,6 +14,10 @@ A PWA client for [Nextcloud Tables][tables] that works offline for viewing
   refresh token) or app password
 - Tables and views: browse both; add, edit and delete rows in tables
   (needs a connection). Views are read-only
+- "再做一筆" (add another) in the new-row dialog for quick data entry: the
+  dialog stays open after saving, and fields ticked in front of their name
+  get their last value filled into the next row. Kept per table or view on
+  the device; turning it off forgets the values
 - Create tables (blank or from a Tables template), rename them, change
   their emoji, archive and unarchive them; add, edit and delete columns
   (text, link, number, stars, progress, single/multi choice, check, date,
@@ -261,6 +265,7 @@ src/
     auth.ts       app password / OAuth login, refresh-token rotation (Web Locks across tabs and the SW)
     db.ts         IndexedDB: accounts / nodes / columns / rows / members / meta
     edit.ts       row create/update/delete, sent to the server at once; the cache is updated from the answer
+    entry-memory.ts  remembered fields and values for "再做一筆"
     structure.ts  table create/rename/archive (no delete), columns, widths, order (v2); manage permission
     sync.ts       navigation list → paged download (500 rows/page); one sync per account (Web Locks)
     query.ts      offline filter/sort engine, following the Tables web frontend and ColumnsHelper.php
@@ -300,6 +305,12 @@ can report a connection while the server is unreachable (Wi-Fi without
 internet, a VPN down, the server down), so an account whose last sync could
 not reach its server is also read-only until a sync succeeds. The header
 then shows a 唯讀 badge; tapping it explains why.
+
+**Add another.** The option and the remembered values are stored per table or
+view in IndexedDB (meta store, `entry:<node key>`), so they survive a reload.
+Values are kept only for ticked fields; unticking a field forgets its value,
+and turning the option off deletes the entry. Removing an account deletes its
+entries. Editing an existing row is not affected.
 
 **Table structure.** Creating a table, renaming it and archiving it use the
 v1 API (CORS-enabled), so they work in the PWA too. Changing a table needs
