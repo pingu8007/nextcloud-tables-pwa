@@ -4,6 +4,7 @@ import './styles.css'
 
 import { bootstrapSession, isNextcloudBuild, ncConfig, setSessionState } from './nextcloud'
 import { fullSync } from './ui/scheduler'
+import { loadPrefs } from './ui/prefs'
 
 const nc = isNextcloudBuild ? ncConfig() : null
 /**
@@ -22,7 +23,8 @@ const start = () => {
     root.textContent = '基於安全考量，此應用程式不能在其他網頁的框架中開啟。'
     return
   }
-  render(<App />, root)
+  // preferences decide the first layout of a table (cards or grid): read them before rendering
+  loadPrefs().catch(() => null).then(() => render(<App />, root))
 }
 if (import.meta.env.VITE_DEMO) import('./demo').then((d) => d.setupDemo()).finally(start)
 else start()

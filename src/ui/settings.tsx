@@ -107,6 +107,23 @@ export function Settings({ accounts, onClose, onRelogin, updateReady, onUpdate }
       </label>
       <p class="hint" style={{ marginTop: '-8px' }}>忽略伺服器上設定的欄寬，在此裝置上一律依內容調整。只影響此裝置的顯示。</p>
 
+      <div class="section-title">檢視功能</div>
+      <label class="checkbox field-check">
+        <input type="checkbox" checked={prefs.cardLayout} onChange={(e) => savePrefs({ cardLayout: e.currentTarget.checked })} />
+        <span>卡片模式</span>
+      </label>
+      <p class="hint" style={{ marginTop: '-8px' }}>每一列顯示成一張卡片，適合手機。開啟後，寬度 640 px 以下的螢幕預設使用卡片，工具列可切換卡片與表格。</p>
+      <label class="checkbox field-check">
+        <input type="checkbox" checked={prefs.hideColumns} onChange={(e) => savePrefs({ hideColumns: e.currentTarget.checked })} />
+        <span>本機隱藏欄位</span>
+      </label>
+      <p class="hint" style={{ marginTop: '-8px' }}>在工具列「欄位」選擇此裝置要顯示的欄位，不會變更伺服器。關閉後顯示所有欄位，先前的選擇會保留。</p>
+      <label class="checkbox field-check">
+        <input type="checkbox" checked={prefs.stats} onChange={(e) => savePrefs({ stats: e.currentTarget.checked })} />
+        <span>統計</span>
+      </label>
+      <p class="hint" style={{ marginTop: '-8px' }}>在工具列「Σ」查看目前顯示的列的加總、平均、各選項數量等。</p>
+
       <div class="section-title">刪除</div>
       <label class="checkbox field-check">
         <input type="checkbox" checked={prefs.allowDelete} onChange={(e) => savePrefs({ allowDelete: e.currentTarget.checked })} />

@@ -11,12 +11,22 @@ export interface Prefs {
   forceAutoWidth: boolean
   /** show "delete" for tables and views (manage permission needed as well) */
   allowDelete: boolean
+  /** card layout (narrow screens open in it; the toolbar switches) */
+  cardLayout: boolean
+  /** hide columns on this device (toolbar 欄位) */
+  hideColumns: boolean
+  /** statistics of the shown rows (toolbar Σ) */
+  stats: boolean
 }
-const DEFAULTS: Prefs = { dragResize: false, forceAutoWidth: false, allowDelete: false }
+const DEFAULTS: Prefs = { dragResize: false, forceAutoWidth: false, allowDelete: false, cardLayout: false, hideColumns: false, stats: false }
 const KEY = 'prefs'
 
+// last loaded value, so screens opened later start with it instead of the defaults (no flicker)
+let cached: Prefs | null = null
+
 export async function loadPrefs(): Promise<Prefs> {
-  return { ...DEFAULTS, ...(await getMeta<Partial<Prefs>>(KEY).catch(() => undefined)) }
+  cached = { ...DEFAULTS, ...(await getMeta<Partial<Prefs>>(KEY).catch(() => undefined)) }
+  return cached
 }
 
 export async function savePrefs(patch: Partial<Prefs>) {
@@ -25,7 +35,7 @@ export async function savePrefs(patch: Partial<Prefs>) {
 }
 
 export function usePrefs(): Prefs {
-  const [p, set] = useState<Prefs>(DEFAULTS)
+  const [p, set] = useState<Prefs>(() => cached ?? DEFAULTS)
   useEffect(() => { loadPrefs().then(set) }, [])
   useBus((e) => { if (e.type === 'prefs') loadPrefs().then(set) })
   return p

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'preact/hooks'
+import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
 import { completeOAuth } from '../lib/auth'
 import type { Account, NodeMeta } from '../lib/types'
 import { AccountDialog } from './account-dialog'
@@ -14,6 +14,7 @@ import { useAccounts, useNodes, useOnline, useRoute, useSyncState } from './stor
 import { TableScreen } from './table-screen'
 import type { HeaderAction, HeaderActions } from './header-actions'
 import { InfoDialog } from './info-dialog'
+import { textScale } from './text-scale'
 import { ShareDialog } from './share-dialog'
 import { getSessionState, isNextcloudBuild, loginUrl, ncConfig, onSessionState } from '../nextcloud'
 
@@ -57,6 +58,9 @@ export function App() {
   // header width, to decide which optional buttons and the app name fit
   const headerRef = useRef<HTMLElement>(null)
   const [headerW, setHeaderW] = useState(0)
+  // sizes of header parts as laid out (CSS px, gaps included), for deciding what fits; parts
+  // not shown keep their last measured size. Fixed guesses only until something is measured.
+  const [hm, setHm] = useState({ pad: 8, btn: 48, menu: 0, fav: 44, pill1: 44, pill2: 66, brand: 116, titleGap: 8, scale: 1 })
   useEffect(() => {
     const el = headerRef.current
     if (!el) return
@@ -142,11 +146,12 @@ export function App() {
   // the app name, the optional actions from the last, the second icon of the info capsule,
   // then sync, and then favorite and add together, go to the "more" menu.
   const layout = (() => {
-    const BTN = 48, FAV = 44, PILL1 = 44, PILL2 = 66, TITLE_MIN = 120, BRAND = 116
-    const narrow = typeof matchMedia === 'function' && matchMedia('(max-width: 1024px)').matches
+    const { btn: BTN, fav: FAV, pill1: PILL1, pill2: PILL2, brand: BRAND } = hm
+    // room for about 6 characters of the title, more when text is enlarged
+    const TITLE_MIN = 120 * hm.scale + hm.titleGap
     const n = shownActions?.optional.length ?? 0
     const st = { brand: true, fit: n, pillBoth: roReasons.length > 0, sync: true, fav: !!favAction, add: !!shownActions }
-    const width = () => 8 + (narrow ? BTN : 0) + (st.brand ? BRAND : 0) + TITLE_MIN
+    const width = () => hm.pad + hm.menu + (st.brand ? BRAND : 0) + TITLE_MIN
       + (st.fav ? FAV : 0) + (hasInfo ? (st.pillBoth ? PILL2 : PILL1) : 0)
       + (st.add ? BTN : 0) + (st.sync ? BTN : 0) + st.fit * BTN
       + (st.fit < n || !st.sync || (favAction && !st.fav) || (shownActions && !st.add) ? BTN : 0)
@@ -158,10 +163,40 @@ export function App() {
       // favorite and add go together, so the row does not look lopsided
       () => (st.fav || st.add) && !(st.fav = st.add = false),
     ]
-    if (headerW > 0) for (const step of steps) { if (width() <= headerW) break; step() }
+    // 1 px slack: rounded sizes must not push the last part out
+    if (headerW > 0) for (const step of steps) { if (width() <= headerW - 1) break; step() }
     else st.brand = false
     return st
   })()
+  // measure what is shown; re-render only when a size really changed
+  useLayoutEffect(() => {
+    const h = headerRef.current
+    if (!h) return
+    const cs = getComputedStyle(h)
+    const gap = parseFloat(cs.columnGap) || 0
+    const w = (sel: string) => {
+      const e = h.querySelector<HTMLElement>(sel)
+      if (!e || e.offsetParent === null) return null
+      const st = getComputedStyle(e)
+      return e.getBoundingClientRect().width + (parseFloat(st.marginLeft) || 0) + (parseFloat(st.marginRight) || 0)
+    }
+    const title = h.querySelector<HTMLElement>('.title')
+    const titleGap = title ? parseFloat(getComputedStyle(title).columnGap) || 0 : hm.titleGap
+    const next = { ...hm, pad: (parseFloat(cs.paddingLeft) || 0) + (parseFloat(cs.paddingRight) || 0), scale: textScale(), titleGap }
+    const menu = w('.menu-toggle')
+    next.menu = menu === null ? 0 : menu + gap
+    const btn = w(':scope > .header-btn:not(.menu-toggle)')
+    if (btn !== null) next.btn = btn + gap
+    const fav = w('.fav-btn')
+    if (fav !== null) next.fav = fav + titleGap
+    const pill = h.querySelector('.info-pill')
+    const pw = w('.info-pill')
+    if (pill && pw !== null) next[pill.querySelectorAll('svg').length > 1 ? 'pill2' : 'pill1'] = pw + titleGap
+    const brand = w('.brand')
+    if (brand !== null) next.brand = brand + gap
+    if (Object.keys(next).some((k) => Math.abs(next[k as keyof typeof next] - hm[k as keyof typeof hm]) > 0.5)) setHm(next)
+  })
+
   const menuItems: HeaderAction[] = [
     ...(favAction && !layout.fav ? [favAction] : []),
     ...(shownActions && !layout.add ? [shownActions.add] : []),

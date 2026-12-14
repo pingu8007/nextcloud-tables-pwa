@@ -17,6 +17,7 @@ import type { Account, Column, LocalQuery, NodeMeta, ViewRow } from '../lib/type
 import type { WorkerResponse } from '../workers/protocol'
 import { CellView, cellClass, columnWidth } from './cell'
 import { cardFieldShown, display, kindOf } from '../lib/values'
+import { textScale } from './text-scale'
 import { Icon } from './icons'
 import { queryClient } from './query-client'
 import { QueryDialog } from './query-dialog'
@@ -64,6 +65,7 @@ export function TableScreen({ acc, node, sync, online, onActions }: {
   const [query, setQuery] = useState<LocalQuery | null>(null)
   const [result, setResult] = useState<Result | null>(null)
   const [gen, setGen] = useState(0)
+  const prefs = usePrefs()
   const [dialog, setDialog] = useState<null | 'filter' | 'sort' | 'columns' | 'stats'>(null)
   // columns hidden on this device (meta hide:<key>)
   const [hidden, setHidden] = useState<number[]>([])
@@ -127,7 +129,7 @@ export function TableScreen({ acc, node, sync, online, onActions }: {
       const savedLayout = await getMeta<'cards' | 'grid'>(`layout:${node.key}`)
       if (savedLayout) setLayout(savedLayout)
       const font = getComputedStyle(document.body).fontFamily
-      const r = await queryClient.send({ type: 'open', key: node.key, query: saved, ctx, font })
+      const r = await queryClient.send({ type: 'open', key: node.key, query: saved, ctx, font, textScale: textScale() })
       if (!alive) return
       if (r.type === 'result' && r.key === node.key) apply(r)
       else if (r.type === 'error' && r.message !== 'superseded' && r.message !== 'closed') setLoadError(r.message)
@@ -205,7 +207,7 @@ export function TableScreen({ acc, node, sync, online, onActions }: {
   }, [result !== null, layout])
 
   const count = result?.count ?? 0
-  const cards = layout === 'cards'
+  const cards = prefs.cardLayout && layout === 'cards'
   // card offsets; until the field counts arrive every card takes the largest height
   const cardTops = useMemo(() => {
     if (!cards) return null
@@ -249,9 +251,10 @@ export function TableScreen({ acc, node, sync, online, onActions }: {
 
   const columns = useMemo(() => {
     const all = result?.columns ?? []
+    if (!prefs.hideColumns) return all
     const shown = all.filter((c) => !hidden.includes(c.id))
     return shown.length ? shown : all
-  }, [result?.columns, hidden])
+  }, [result?.columns, hidden, prefs.hideColumns])
   const hiddenCount = (result?.columns.length ?? 0) - columns.length
   // Widths are refitted after every sync. To keep the grid still, a column grows when its
   // content needs it but shrinks only by a clear margin.
@@ -259,7 +262,6 @@ export function TableScreen({ acc, node, sync, online, onActions }: {
   // prefers automatic widths; a column being dragged shows the dragged width.
   const shown = useRef(new Map<number, number>())
   const fitted = result?.widths
-  const prefs = usePrefs()
   const [dragged, setDragged] = useState<Record<number, number>>({})
   const widths = useMemo(() => columns.map((c) => {
     if (dragged[c.id] !== undefined) return dragged[c.id]
@@ -445,21 +447,21 @@ export function TableScreen({ acc, node, sync, online, onActions }: {
           <Icon name="search" size={18} />
           <input type="search" placeholder="搜尋…" value={searchText} onInput={(e) => setSearchText(e.currentTarget.value)} aria-label="搜尋" />
         </div>
-        <button class="btn" onClick={changeLayout} aria-label={cards ? '改用表格檢視' : '改用卡片檢視'} title={cards ? '改用表格檢視' : '改用卡片檢視'}>
+        {prefs.cardLayout && <button class="btn" onClick={changeLayout} aria-label={cards ? '改用表格檢視' : '改用卡片檢視'} title={cards ? '改用表格檢視' : '改用卡片檢視'}>
           <Icon name={cards ? 'table' : 'cards'} size={18} /><span class="hide-sm">{cards ? '表格' : '卡片'}</span>
-        </button>
-        <button class="btn" onClick={() => setDialog('columns')} aria-label="顯示的欄位" title="顯示的欄位（只影響此裝置）">
+        </button>}
+        {prefs.hideColumns && <button class="btn" onClick={() => setDialog('columns')} aria-label="顯示的欄位" title="顯示的欄位（只影響此裝置）">
           <Icon name="columns" size={18} /><span class="hide-sm">欄位</span>{hiddenCount > 0 && <span class="count">−{hiddenCount}</span>}
-        </button>
+        </button>}
         <button class="btn" onClick={() => setDialog('filter')} aria-label="篩選">
           <Icon name="filter" size={18} /><span class="hide-sm">篩選</span>{filterCount > 0 && <span class="count">{filterCount}</span>}
         </button>
         <button class="btn" onClick={() => setDialog('sort')} aria-label="排序">
           <Icon name="sort" size={18} /><span class="hide-sm">排序</span>{(query?.sort.length ?? 0) > 0 && <span class="count">{query!.sort.length}</span>}
         </button>
-        <button class="btn" onClick={() => setDialog('stats')} aria-label="統計" title="統計目前顯示的列" disabled={!result || !count}>
+        {prefs.stats && <button class="btn" onClick={() => setDialog('stats')} aria-label="統計" title="統計目前顯示的列" disabled={!result || !count}>
           <Icon name="sigma" size={18} /><span class="hide-sm">統計</span>
-        </button>
+        </button>}
       </div>
       <div class="statusline" role="status">
         <span>{result ? `${count} / ${result.total} 列` : '載入中…'}</span>

@@ -4,7 +4,8 @@ import type { Column, LocalQuery, NodeMeta, ViewRow } from '../lib/types'
 
 export type WorkerRequest =
   // font: the page's font family, for fitting column widths to their content
-  | { type: 'open'; reqId: number; key: string; query: LocalQuery; ctx: QueryContext; font: string }
+  // textScale: page text width / canvas width (see ui/text-scale.ts)
+  | { type: 'open'; reqId: number; key: string; query: LocalQuery; ctx: QueryContext; font: string; textScale: number }
   | { type: 'reload'; reqId: number }
   | { type: 'query'; reqId: number; query: LocalQuery }
   | { type: 'range'; reqId: number; key: string; start: number; end: number }

@@ -16,6 +16,8 @@ A PWA client for [Nextcloud Tables][tables] that works offline for viewing
   (needs a connection). Rows of views are read-only
 - Rich text cells shown formatted (Markdown) in the row dialog; the list
   shows them as plain text
+- Optional, turned on in the settings (off by default): card layout,
+  columns hidden on this device, statistics
 - Card layout for phones: each row as a card with its title (first column)
   and the fields that have a value. Narrow screens (up to 640 px) open in it;
   the toolbar switches between cards and the grid, remembered per table or
@@ -61,7 +63,8 @@ A PWA client for [Nextcloud Tables][tables] that works offline for viewing
 - Column widths fit their content: measured in the query worker from up to
   1000 cached rows per column, between a minimum and a cap (320 px, 420 px
   for long text); a few values far longer than the rest are cut off instead
-  of widening the column. A width saved on the server (set in the web
+  of widening the column. Text enlarged by the browser or the system (text
+  scaling) is measured on the page and the widths scaled to match. A width saved on the server (set in the web
   interface, by dragging here, or in the column dialog) is used instead,
   unless the device is set to always fit widths
 - The classic Nextcloud look (blue header bar), with a dark theme

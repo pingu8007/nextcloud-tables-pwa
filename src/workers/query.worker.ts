@@ -24,7 +24,7 @@ interface State {
 
 let state: State | null = null
 /** What the UI currently wants; loads started for anything older are discarded. */
-let wanted: { key: string; query: LocalQuery; ctx: QueryContext; font: string } | null = null
+let wanted: { key: string; query: LocalQuery; ctx: QueryContext; font: string; textScale: number } | null = null
 let measure: ReturnType<typeof canvasMeasure> | null = null
 let generation = 0
 const post = (m: WorkerResponse) => (self as unknown as Worker).postMessage(m)
@@ -38,7 +38,7 @@ function orderColumns(node: NodeMeta, cols: Column[]): Column[] {
     (order.get(a.id) ?? 1e6 + idx.get(a.id)!) - (order.get(b.id) ?? 1e6 + idx.get(b.id)!))
 }
 
-async function load(key: string, query: LocalQuery, ctx: QueryContext, font: string): Promise<State | null> {
+async function load(key: string, query: LocalQuery, ctx: QueryContext, font: string, textScale: number): Promise<State | null> {
   const node = await getNode(key)
   if (!node) return null
   const nc = await getColumns(key)
@@ -63,7 +63,8 @@ async function load(key: string, query: LocalQuery, ctx: QueryContext, font: str
   }
   // widths follow the data, not the filter: they stay put while searching and filtering
   measure ??= canvasMeasure()
-  const widths = fitColumnWidths(columns, rows, font, measure, columns[0]?.id)
+  const m = measure
+  const widths = fitColumnWidths(columns, rows, font, textScale === 1 ? m : (t, f) => m(t, f) * textScale, columns[0]?.id)
   // "Y-m-d H:i:s" strings compare in time order
   let last: ViewRow | null = null
   for (const r of rows) if (r.lastEditAt && (!last || r.lastEditAt > last.lastEditAt)) last = r
@@ -103,11 +104,11 @@ self.addEventListener('message', async (ev: MessageEvent<WorkerRequest>) => {
     switch (m.type) {
       case 'open':
       case 'reload': {
-        if (m.type === 'open') wanted = { key: m.key, query: m.query, ctx: m.ctx, font: m.font }
+        if (m.type === 'open') wanted = { key: m.key, query: m.query, ctx: m.ctx, font: m.font, textScale: m.textScale || 1 }
         if (!wanted) return fail('nothing open')
         const my = ++generation
-        const { key, query, ctx, font } = wanted
-        const s = await load(key, query, ctx, font)
+        const { key, query, ctx, font, textScale } = wanted
+        const s = await load(key, query, ctx, font, textScale)
         // a later open/reload/close started while we were loading: its answer counts
         if (my !== generation) return fail('superseded')
         if (!s) { state = null; return fail('not found') }
