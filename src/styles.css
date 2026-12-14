@@ -28,9 +28,12 @@
     'Helvetica Neue', 'Noto Sans', 'Noto Sans CJK TC', 'PingFang TC', 'Microsoft JhengHei', Arial, sans-serif,
     'Noto Color Emoji', 'Segoe UI Emoji';
   color-scheme: light;
-  /* "記住" / "再做一筆" when on: violet, a hue no data uses; 7.1:1 for the text and against the page */
-  --mem-on-bg: #6d28d9;
+  /* "記住" and "再做一筆": violet, a hue no data uses. On: 4.5:1 for the text;
+     a "記住" not ticked: 6.4:1 for the text */
+  --mem-on-bg: #8d5cd8;
   --mem-on-fg: #ffffff;
+  --mem-off-bg: #ccbbea;
+  --mem-off-fg: #3d3650;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -39,8 +42,10 @@
     --color-primary-light-hover: #23394a;
     --color-main-background: #171717;
     --color-main-text: #d8d8d8;
-    --mem-on-bg: #c4b5fd; /* 9.7:1 for the text and against the page */
+    --mem-on-bg: #9b8ec7; /* 6.1:1 for the text */
     --mem-on-fg: #171717;
+    --mem-off-bg: #564e6c; /* 5.3:1 for the text */
+    --mem-off-fg: #d9d3e8;
     --color-text-maxcontrast: #9a9a9a;
     --color-background-hover: #292929;
     --color-background-dark: #222222;
@@ -183,13 +188,16 @@ div.field { margin-bottom: 14px; }
 .column-list .order-btns { display: flex; gap: 2px; flex: none; }
 .field-head { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; }
 .field-head > label { margin-bottom: 0 !important; }
-/* "再做一筆" and its "記住" boxes: inverted colours, so they read as controls of the dialog, not data */
+/* "再做一筆" and its "記住" boxes: violet chips, so they read as controls of the dialog, not data.
+   "再做一筆" off is a plain checkbox (no "記住" is shown then). */
 .mem-chip {
   display: inline-flex; align-items: center; gap: 5px; flex: none; align-self: center;
   padding: 2px 9px 2px 6px; border-radius: 999px; cursor: pointer; user-select: none;
-  background: var(--color-main-text); color: var(--color-main-background);
+  background: var(--mem-off-bg); color: var(--mem-off-fg);
   font-size: 12px; font-weight: 600; line-height: 20px;
 }
+.mem-chip.again:not(.on) { background: transparent; color: var(--color-main-text); padding-left: 4px; }
+.mem-chip.again:not(.on) input { accent-color: auto; }
 .mem-chip input { width: 15px; height: 15px; margin: 0; accent-color: var(--mem-on-bg); cursor: pointer; }
 .mem-chip.on { background: var(--mem-on-bg); color: var(--mem-on-fg); }
 .mem-chip.on input { accent-color: var(--mem-on-fg); }
