@@ -64,9 +64,10 @@ A PWA client for [Nextcloud Tables][tables] that works offline for viewing
   1000 cached rows per column, between a minimum and a cap (320 px, 420 px
   for long text); a few values far longer than the rest are cut off instead
   of widening the column. Text enlarged by the browser or the system (text
-  scaling) is measured on the page and the widths scaled to match. A width saved on the server (set in the web
-  interface, by dragging here, or in the column dialog) is used instead,
-  unless the device is set to always fit widths
+  scaling) is measured on the page and the widths scaled to match. A width
+  saved on the server (set in the web interface, by dragging here, or in the
+  column dialog) is used instead, unless the device is set to always fit
+  widths
 - The classic Nextcloud look (blue header bar), with a dark theme
 - Header bar: table actions (add row, sync, offline pin, export, settings).
   Add row and sync come first; the others appear in that order as the width
