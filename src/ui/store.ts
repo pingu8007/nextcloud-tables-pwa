@@ -61,6 +61,9 @@ export function useOnline(): boolean {
   return online
 }
 
+/** Open a table or view (null: the start screen). */
+export const openNode = (k: string | null) => { location.hash = k ? `#/n/${encodeURIComponent(k)}` : '#/' }
+
 /** Hash route: #/n/<encoded node key> */
 export function useRoute(): [string | null, (key: string | null) => void] {
   const parse = () => {
@@ -74,6 +77,5 @@ export function useRoute(): [string | null, (key: string | null) => void] {
     addEventListener('hashchange', h)
     return () => removeEventListener('hashchange', h)
   }, [])
-  const go = (k: string | null) => { location.hash = k ? `#/n/${encodeURIComponent(k)}` : '#/' }
-  return [key, go]
+  return [key, openNode]
 }

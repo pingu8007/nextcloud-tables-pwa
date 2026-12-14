@@ -13,7 +13,7 @@ const TITLE_MAX = 200 // Tables' Title value object
 
 export const errorText = (e: unknown) => e instanceof NetworkError ? '無法連線到伺服器，未儲存。' : `儲存失敗：${describeError(e)}`
 
-function EmojiField({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+export function EmojiField({ value, onChange }: { value: string; onChange: (v: string) => void }) {
   return (
     <label class="field">
       <span>圖示（emoji，選填）</span>
@@ -91,10 +91,14 @@ const TYPE_LABEL: Record<string, string> = {
   'text-rich': '格式化文字', usergroup: '使用者/群組', relation: '關聯',
 }
 
-export function TableSettingsDialog({ acc, node, columns, onEditColumn, onClose }: {
+export function TableSettingsDialog({ acc, node, columns, onEditColumn, onNewView, hasQuery, onClose }: {
   acc: Account; node: NodeMeta; columns: Column[]
   /** open the column dialog: a column id, or 'new' */
   onEditColumn: (id: number | 'new') => void
+  /** open the new-view dialog; `fromQuery`: start from the current filter and sort */
+  onNewView: (fromQuery: boolean) => void
+  /** whether a filter or sort is applied now */
+  hasQuery: boolean
   onClose: () => void
 }) {
   const [title, setTitle] = useState(node.title)
@@ -176,6 +180,16 @@ export function TableSettingsDialog({ acc, node, columns, onEditColumn, onClose 
           </ul>
         )}
         <button class="btn" onClick={() => onEditColumn('new')}>新增欄位</button>
+      </section>
+      <section class="settings-section">
+        <h3>視圖</h3>
+        <p class="hint">視圖顯示表格的部分欄位與符合條件的列，條件由伺服器套用。視圖在本 app 中只能檢視。</p>
+        <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+          <button class="btn" onClick={() => onNewView(false)}>新增視圖</button>
+          <button class="btn" onClick={() => onNewView(true)} disabled={!hasQuery}
+            title={hasQuery ? undefined : '目前沒有套用篩選或排序'}>以目前的篩選與排序建立視圖</button>
+        </div>
+        {hasQuery && <p class="hint">搜尋文字無法存入視圖，只會帶入篩選與排序。</p>}
       </section>
       <section class="settings-section">
         <h3>{node.archived ? '已封存' : '封存'}</h3>

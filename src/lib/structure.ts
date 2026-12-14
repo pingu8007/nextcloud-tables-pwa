@@ -4,12 +4,12 @@
 //
 // Tables are archived, never deleted, from this app: deleting removes all rows, columns
 // and views on the server, and Tables has no trash to restore them from.
-import { tableToNode } from './api'
+import { tableToNode, viewToNode } from './api'
 import { clientFor } from './auth'
 import { emit } from './bus'
 import { getNodes, nodeKey, reqP, tx } from './db'
-import { assertSessionUser, syncAccount, withSyncLock } from './sync'
-import type { Account, Column, NodeColumns, NodeMeta, SelectionOption, StoredRow } from './types'
+import { assertSessionUser, gcTable, syncAccount, withSyncLock } from './sync'
+import type { Account, Column, FilterRule, NodeColumns, NodeMeta, SelectionOption, SortRule, StoredRow } from './types'
 
 /** Templates of Tables 2.5 (TableTemplateService); 'custom' is an empty table. */
 export const TABLE_TEMPLATES = [
@@ -280,4 +280,89 @@ export async function countUses(acc: string, tableId: number, columnId: number, 
     if (ids.some((id) => optionIds.includes(id))) n++
   }
   return n
+}
+
+// ---- views ----
+// Views are defined here (columns, per-column flags, filter, sort); their rows stay read-only
+// in this app. A view's layout (tiles, gallery) and card settings are never sent, so the
+// server keeps them.
+
+/** Whether the user may change a view: owner, or shared with manage. */
+export const canManageView = (node: NodeMeta) => node.type === 'view' && (!node.permissions || node.permissions.manage)
+
+export interface ViewColumnSetting { columnId: number; readonly: boolean; mandatory: boolean }
+
+export interface ViewDraft {
+  title: string
+  emoji: string
+  description: string
+  /** shown columns in order, with their view-specific flags */
+  columns: ViewColumnSetting[]
+  filter: FilterRule[][]
+  sort: SortRule[]
+}
+
+/**
+ * The view's settings as v1 updateView takes them. columnSettings is always complete:
+ * sending only `columns` would make the server rebuild the settings without the flags.
+ */
+function viewData(d: ViewDraft): Record<string, unknown> {
+  return {
+    title: d.title.trim(),
+    emoji: d.emoji.trim(),
+    description: d.description,
+    columnSettings: d.columns.map((c, order) => ({ columnId: c.columnId, order, readonly: c.readonly, mandatory: c.mandatory })),
+    filter: d.filter.filter((g) => g.length),
+    sort: d.sort,
+  }
+}
+
+async function afterViewChange(acc: Account, key: string) {
+  // the server decides which rows belong to a view: download it again
+  await syncAccount(acc.id, { nav: true, pull: [key], wait: true }).catch(() => {})
+}
+
+/**
+ * Create a view of a table. A new view has no columns (and shows no rows) until they are
+ * set, so the settings follow at once. If that second step fails, the view exists: the
+ * error says so and carries its key, and the caller can retry as an update.
+ */
+export async function createView(acc: Account, table: NodeMeta, d: ViewDraft): Promise<string> {
+  if (!canManage(table)) throw new Error('no manage permission')
+  await before(acc)
+  const api = clientFor(acc)
+  const v = await api.createView(table.tableId, d.title.trim(), d.emoji.trim() || null)
+  const key = nodeKey(acc.id, 'view', v.id)
+  await storeNode(acc, viewToNode(acc.id, acc.userId, v))
+  try {
+    await storeNode(acc, viewToNode(acc.id, acc.userId, await api.updateView(v.id, viewData(d))))
+  } catch (e) {
+    throw Object.assign(e instanceof Error ? e : new Error(String(e)), { createdKey: key })
+  }
+  await afterViewChange(acc, key)
+  return key
+}
+
+export async function updateView(acc: Account, view: NodeMeta, d: ViewDraft): Promise<void> {
+  if (!canManageView(view)) throw new Error('no manage permission')
+  await before(acc)
+  const v = await clientFor(acc).updateView(view.id, viewData(d))
+  await storeNode(acc, viewToNode(acc.id, acc.userId, v, view))
+  await afterViewChange(acc, view.key)
+}
+
+/** Delete a view on the server and everything cached for it; the table's rows are not touched. */
+export async function deleteView(acc: Account, view: NodeMeta): Promise<void> {
+  if (!canManageView(view)) throw new Error('no manage permission')
+  await before(acc)
+  await clientFor(acc).deleteView(view.id)
+  await withSyncLock(acc.id, true, async () => {
+    await tx(['nodes', 'columns', 'members', 'meta'], 'readwrite', (t) => {
+      for (const s of ['nodes', 'columns', 'members']) t.objectStore(s).delete(view.key)
+      for (const k of [`freeze:${view.key}`, `q:${view.key}`, `entry:${view.key}`]) t.objectStore('meta').delete(k)
+    })
+    await gcTable(acc.id, view.tableId)
+  })
+  emit({ type: 'nodes', acc: acc.id })
+  emit({ type: 'rows', acc: acc.id, tableId: view.tableId })
 }

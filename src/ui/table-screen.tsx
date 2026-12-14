@@ -1,4 +1,5 @@
-import { canManage, savedWidth, setColumnWidth, WIDTH_MAX, WIDTH_MIN } from '../lib/structure'
+import { canManage, canManageView, savedWidth, setColumnWidth, WIDTH_MAX, WIDTH_MIN } from '../lib/structure'
+import { ViewDialog, type ViewDialogMode } from './view-dialog'
 import { usePrefs } from './prefs'
 import { errorText } from './table-dialogs'
 import { TableSettingsDialog } from './table-dialogs'
@@ -47,6 +48,7 @@ export function TableScreen({ acc, node, sync, online }: { acc: Account; node: N
   const [editing, setEditing] = useState<ViewRow | 'new' | null>(null)
   // table settings, or the dialog of one column (an id, or 'new')
   const [structure, setStructure] = useState<null | 'table' | { column: number | 'new' }>(null)
+  const [viewDialog, setViewDialog] = useState<ViewDialogMode | null>(null)
   const [searchText, setSearchText] = useState('')
   const chunks = useRef(new Map<number, ViewRow[]>())
   const loading = useRef(new Set<number>())
@@ -354,6 +356,12 @@ export function TableScreen({ acc, node, sync, online }: { acc: Account; node: N
             <Icon name="tune" size={18} />
           </button>
         )}
+        {canManageView(node) && (
+          <button class="btn icon-only" onClick={() => setViewDialog({ kind: 'edit', view: node })} disabled={!online || sync?.unreachable}
+            title={!online ? '離線時無法修改視圖設定' : sync?.unreachable ? '無法連線到伺服器' : '視圖設定'} aria-label="視圖設定">
+            <Icon name="tune" size={18} />
+          </button>
+        )}
       </div>
       <div class="statusline" role="status">
         <span>{result ? `${count} / ${result.total} 列` : '載入中…'}</span>
@@ -425,8 +433,14 @@ export function TableScreen({ acc, node, sync, online }: { acc: Account; node: N
       )}
       {structure === 'table' && (
         <TableSettingsDialog acc={acc} node={node} columns={(result?.columns ?? []).filter((c) => c.id > 0)}
-          onEditColumn={(id) => setStructure({ column: id })} onClose={() => setStructure(null)} />
+          onEditColumn={(id) => setStructure({ column: id })} onClose={() => setStructure(null)}
+          hasQuery={!!query && (query.filter.length > 0 || query.sort.length > 0)}
+          onNewView={(fromQuery) => {
+            setStructure(null)
+            setViewDialog({ kind: 'new', table: node, prefill: fromQuery && query ? { filter: query.filter, sort: query.sort } : undefined })
+          }} />
       )}
+      {viewDialog && <ViewDialog key={viewDialog.kind} acc={acc} mode={viewDialog} onClose={() => setViewDialog(null)} />}
       {structure && typeof structure === 'object' && (structure.column === 'new' || editedColumn) && (
         <ColumnDialog key={String(structure.column)} acc={acc} node={node} column={structure.column === 'new' ? null : editedColumn!}
           onClose={() => setStructure('table')} />

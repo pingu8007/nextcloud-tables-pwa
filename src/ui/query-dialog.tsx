@@ -84,6 +84,104 @@ function ValueInput({ c, rule, onChange }: { c: Column; rule: FilterRule; onChan
     placeholder={k === 'usergroup' || k === 'text-line' ? '可用 @me 代表自己' : ''} />
 }
 
+const initialValue = (c: Column, op: string): FilterRule['value'] => {
+  const k = kindOf(c)
+  if (op === 'contains-item') return []
+  if (k === 'selection-check') return '@checked'
+  if (k === 'number-stars') return '@stars-0'
+  return ''
+}
+
+/**
+ * Filter groups: groups are OR-ed, rules inside a group AND-ed (the model of Tables views).
+ * `pick`: columns offered; `all`: every column a rule may refer to.
+ */
+export function FilterEditor({ filter, onChange, pick, all }: {
+  filter: FilterRule[][]; onChange: (f: FilterRule[][]) => void; pick: Column[]; all: Column[]
+}) {
+  const colById = new Map(all.map((c) => [c.id, c]))
+  const newRule = (): FilterRule => {
+    const c = pick[0]
+    const operator = operatorsFor(c)[0]
+    return { columnId: c.id, operator, value: initialValue(c, operator) }
+  }
+  const setRule = (gi: number, ri: number, patch: Partial<FilterRule>) => {
+    onChange(filter.map((g, i) => i !== gi ? g : g.map((r, j) => {
+      if (j !== ri) return r
+      const next = { ...r, ...patch }
+      if (patch.columnId !== undefined && patch.columnId !== r.columnId) {
+        const ops = operatorsFor(colById.get(patch.columnId)!)
+        next.operator = ops.includes(r.operator) ? r.operator : ops[0]
+        next.value = initialValue(colById.get(patch.columnId)!, next.operator)
+      }
+      if (patch.operator && (patch.operator === 'contains-item') !== (r.operator === 'contains-item')) {
+        next.value = initialValue(colById.get(next.columnId)!, patch.operator)
+      }
+      return next
+    })))
+  }
+  const removeRule = (gi: number, ri: number) =>
+    onChange(filter.map((g, i) => i !== gi ? g : g.filter((_, j) => j !== ri)).filter((g) => g.length > 0))
+  return (
+    <>
+      {filter.map((g, gi) => (
+        <div key={gi}>
+          {gi > 0 && <div class="group-sep">或</div>}
+          <div class="group">
+            {g.map((r, ri) => {
+              const c = colById.get(r.columnId) ?? pick[0]
+              return (
+                <div class="rule" key={ri}>
+                  <select value={r.columnId} onChange={(e) => setRule(gi, ri, { columnId: Number(e.currentTarget.value) })} aria-label="欄位">
+                    {pick.map((x) => <option key={x.id} value={x.id}>{x.title}</option>)}
+                  </select>
+                  <select value={r.operator} onChange={(e) => setRule(gi, ri, { operator: e.currentTarget.value })} aria-label="條件">
+                    {operatorsFor(c).map((o) => <option key={o} value={o}>{OPERATORS[o]}</option>)}
+                  </select>
+                  <div class="rule-value"><ValueInput c={c} rule={r} onChange={(value) => setRule(gi, ri, { value })} /></div>
+                  <button type="button" class="btn icon-only" onClick={() => removeRule(gi, ri)} aria-label="移除條件"><Icon name="delete" size={18} /></button>
+                </div>
+              )
+            })}
+            <button type="button" class="btn" onClick={() => onChange(filter.map((x, i) => i === gi ? [...x, newRule()] : x))}>
+              <Icon name="plus" size={18} />且
+            </button>
+          </div>
+        </div>
+      ))}
+      <button type="button" class="btn" onClick={() => onChange([...filter, [newRule()]])}>
+        <Icon name="plus" size={18} />{filter.length ? '新增「或」條件組' : '新增篩選條件'}
+      </button>
+    </>
+  )
+}
+
+/** Sort rules, applied in order. */
+export function SortEditor({ sort, onChange, pick }: { sort: SortRule[]; onChange: (s: SortRule[]) => void; pick: Column[] }) {
+  const move = (i: number, d: number) => {
+    const n = sort.slice(); const [x] = n.splice(i, 1); n.splice(i + d, 0, x); onChange(n)
+  }
+  return (
+    <>
+      {sort.map((s, i) => (
+        <div class="sort-rule" key={i}>
+          <select value={s.columnId} onChange={(e) => onChange(sort.map((r, j) => j === i ? { ...r, columnId: Number(e.currentTarget.value) } : r))} aria-label="欄位">
+            {pick.map((c) => <option key={c.id} value={c.id}>{c.title}</option>)}
+          </select>
+          <select value={s.mode} onChange={(e) => onChange(sort.map((r, j) => j === i ? { ...r, mode: e.currentTarget.value as 'ASC' | 'DESC' } : r))} aria-label="方向">
+            <option value="ASC">遞增</option>
+            <option value="DESC">遞減</option>
+          </select>
+          <button type="button" class="btn icon-only" disabled={i === 0} onClick={() => move(i, -1)} aria-label="上移"><Icon name="up" /></button>
+          <button type="button" class="btn icon-only" disabled={i === sort.length - 1} onClick={() => move(i, 1)} aria-label="下移"><Icon name="down" /></button>
+          <button type="button" class="btn icon-only" onClick={() => onChange(sort.filter((_, j) => j !== i))} aria-label="移除"><Icon name="delete" size={18} /></button>
+        </div>
+      ))}
+      <button type="button" class="btn" onClick={() => onChange([...sort, { columnId: pick[0].id, mode: 'ASC' }])}><Icon name="plus" size={18} />新增排序條件</button>
+    </>
+  )
+}
+
 export function QueryDialog({ mode, node, columns, visibleColumns, query, onApply, onClose }: {
   mode: 'filter' | 'sort'
   node: NodeMeta
@@ -100,36 +198,6 @@ export function QueryDialog({ mode, node, columns, visibleColumns, query, onAppl
   const allCols = [...visibleColumns, ...META_COLUMNS]
   const colById = new Map([...columns, ...META_COLUMNS].map((c) => [c.id, c]))
 
-  const initialValue = (c: Column, op: string): FilterRule['value'] => {
-    const k = kindOf(c)
-    if (op === 'contains-item') return []
-    if (k === 'selection-check') return '@checked'
-    if (k === 'number-stars') return '@stars-0'
-    return ''
-  }
-  const newRule = (): FilterRule => {
-    const c = allCols[0]
-    const operator = operatorsFor(c)[0]
-    return { columnId: c.id, operator, value: initialValue(c, operator) }
-  }
-  const setRule = (gi: number, ri: number, patch: Partial<FilterRule>) => {
-    setFilter((f) => f.map((g, i) => i !== gi ? g : g.map((r, j) => {
-      if (j !== ri) return r
-      const next = { ...r, ...patch }
-      if (patch.columnId !== undefined && patch.columnId !== r.columnId) {
-        const ops = operatorsFor(colById.get(patch.columnId)!)
-        next.operator = ops.includes(r.operator) ? r.operator : ops[0]
-        next.value = initialValue(colById.get(patch.columnId)!, next.operator)
-      }
-      if (patch.operator && (patch.operator === 'contains-item') !== (r.operator === 'contains-item')) {
-        next.value = initialValue(colById.get(next.columnId)!, patch.operator)
-      }
-      return next
-    })))
-  }
-  const removeRule = (gi: number, ri: number) =>
-    setFilter((f) => f.map((g, i) => i !== gi ? g : g.filter((_, j) => j !== ri)).filter((g) => g.length > 0))
-
   const apply = () => onApply({ ...query, filter: filter.filter((g) => g.length), sort, useViewDefaults: useDefaults })
 
   const footer = (
@@ -142,9 +210,6 @@ export function QueryDialog({ mode, node, columns, visibleColumns, query, onAppl
   )
 
   if (mode === 'sort') {
-    const move = (i: number, d: number) => setSort((s) => {
-      const n = s.slice(); const [x] = n.splice(i, 1); n.splice(i + d, 0, x); return n
-    })
     return (
       <Modal title="排序" onClose={onClose} footer={footer}>
         {node.type === 'view' && (node.sort?.length ?? 0) > 0 && (
@@ -153,21 +218,7 @@ export function QueryDialog({ mode, node, columns, visibleColumns, query, onAppl
             未自訂排序時，使用檢視的預設排序（{node.sort!.map((s) => `${colById.get(s.columnId)?.title ?? s.columnId} ${s.mode === 'ASC' ? '↑' : '↓'}`).join('、')}）
           </label>
         )}
-        {sort.map((s, i) => (
-          <div class="sort-rule" key={i}>
-            <select value={s.columnId} onChange={(e) => setSort((x) => x.map((r, j) => j === i ? { ...r, columnId: Number(e.currentTarget.value) } : r))} aria-label="欄位">
-              {allCols.map((c) => <option key={c.id} value={c.id}>{c.title}</option>)}
-            </select>
-            <select value={s.mode} onChange={(e) => setSort((x) => x.map((r, j) => j === i ? { ...r, mode: e.currentTarget.value as 'ASC' | 'DESC' } : r))} aria-label="方向">
-              <option value="ASC">遞增</option>
-              <option value="DESC">遞減</option>
-            </select>
-            <button class="btn icon-only" disabled={i === 0} onClick={() => move(i, -1)} aria-label="上移"><Icon name="up" /></button>
-            <button class="btn icon-only" disabled={i === sort.length - 1} onClick={() => move(i, 1)} aria-label="下移"><Icon name="down" /></button>
-            <button class="btn icon-only" onClick={() => setSort((x) => x.filter((_, j) => j !== i))} aria-label="移除"><Icon name="delete" size={18} /></button>
-          </div>
-        ))}
-        <button class="btn" onClick={() => setSort((s) => [...s, { columnId: allCols[0].id, mode: 'ASC' }])}><Icon name="plus" size={18} />新增排序條件</button>
+        <SortEditor sort={sort} onChange={setSort} pick={allCols} />
       </Modal>
     )
   }
@@ -177,34 +228,7 @@ export function QueryDialog({ mode, node, columns, visibleColumns, query, onAppl
       {node.type === 'view' && (node.filter?.length ?? 0) > 0 && (
         <div class="notice">此檢視本身已套用伺服器端篩選；這裡的條件會再進一步篩選，且離線時也可使用。</div>
       )}
-      {filter.map((g, gi) => (
-        <div key={gi}>
-          {gi > 0 && <div class="group-sep">或</div>}
-          <div class="group">
-            {g.map((r, ri) => {
-              const c = colById.get(r.columnId) ?? allCols[0]
-              return (
-                <div class="rule" key={ri}>
-                  <select value={r.columnId} onChange={(e) => setRule(gi, ri, { columnId: Number(e.currentTarget.value) })} aria-label="欄位">
-                    {allCols.map((x) => <option key={x.id} value={x.id}>{x.title}</option>)}
-                  </select>
-                  <select value={r.operator} onChange={(e) => setRule(gi, ri, { operator: e.currentTarget.value })} aria-label="條件">
-                    {operatorsFor(c).map((o) => <option key={o} value={o}>{OPERATORS[o]}</option>)}
-                  </select>
-                  <div class="rule-value"><ValueInput c={c} rule={r} onChange={(value) => setRule(gi, ri, { value })} /></div>
-                  <button class="btn icon-only" onClick={() => removeRule(gi, ri)} aria-label="移除條件"><Icon name="delete" size={18} /></button>
-                </div>
-              )
-            })}
-            <button class="btn" onClick={() => setFilter((f) => f.map((x, i) => i === gi ? [...x, newRule()] : x))}>
-              <Icon name="plus" size={18} />且
-            </button>
-          </div>
-        </div>
-      ))}
-      <button class="btn" onClick={() => setFilter((f) => [...f, [newRule()]])}>
-        <Icon name="plus" size={18} />{filter.length ? '新增「或」條件組' : '新增篩選條件'}
-      </button>
+      <FilterEditor filter={filter} onChange={setFilter} pick={allCols} all={[...columns, ...META_COLUMNS]} />
     </Modal>
   )
 }

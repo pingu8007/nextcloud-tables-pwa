@@ -159,6 +159,16 @@ export class TablesClient {
   createTable(title: string, emoji: string | null, template: string) {
     return this.req<ApiTable>(`${this.v1}/tables`, { method: 'POST', body: { title, emoji, template } })
   }
+  createView(tableId: number, title: string, emoji: string | null) {
+    return this.req<ApiView>(`${this.v1}/tables/${tableId}/views`, { method: 'POST', body: { title, emoji } })
+  }
+  /** v1 changes only the keys in `data`. */
+  updateView(viewId: number, data: Record<string, unknown>) {
+    return this.req<ApiView>(`${this.v1}/views/${viewId}`, { method: 'PUT', body: { data } })
+  }
+  deleteView(viewId: number) {
+    return this.req<ApiView>(`${this.v1}/views/${viewId}`, { method: 'DELETE' })
+  }
   getColumn(columnId: number) { return this.req<Column>(`${this.v1}/columns/${columnId}`) }
   createColumn(tableId: number, body: Record<string, unknown>) {
     return this.req<Column>(`${this.v1}/tables/${tableId}/columns`, { method: 'POST', body })

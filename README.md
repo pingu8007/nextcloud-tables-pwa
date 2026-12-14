@@ -13,7 +13,10 @@ A PWA client for [Nextcloud Tables][tables] that works offline for viewing
 - Several servers and accounts at once: OAuth 2.0 (authorization code +
   refresh token) or app password
 - Tables and views: browse both; add, edit and delete rows in tables
-  (needs a connection). Views are read-only
+  (needs a connection). Rows of views are read-only
+- Create, change and delete views: title, emoji, description, shown columns
+  and their order, the view's read-only/mandatory flags per column, filter
+  and sort; or save the current filter and sort of a table as a view
 - "再做一筆" (add another) in the new-row dialog for quick data entry: the
   dialog stays open after saving, and fields ticked in front of their name
   get their last value filled into the next row. Kept per table or view on
@@ -267,7 +270,8 @@ src/
     db.ts         IndexedDB: accounts / nodes / columns / rows / members / meta
     edit.ts       row create/update/delete, sent to the server at once; the cache is updated from the answer
     entry-memory.ts  remembered fields and values for "再做一筆"
-    structure.ts  table create/rename/archive (no delete), columns, widths, order (v2); manage permission
+    structure.ts  tables (create/rename/archive, no delete), columns, widths, order (v2),
+                  views (create/update/delete; rows of views stay read-only); manage permission
     sync.ts       navigation list → paged download (500 rows/page); one sync per account (Web Locks)
     query.ts      offline filter/sort engine, following the Tables web frontend and ColumnsHelper.php
     values.ts     display, comparison, serialization and validation per column type
@@ -306,6 +310,27 @@ can report a connection while the server is unreachable (Wi-Fi without
 internet, a VPN down, the server down), so an account whose last sync could
 not reach its server is also read-only until a sync succeeds. The header
 then shows a 唯讀 badge; tapping it explains why.
+
+**Views.** Views are created, changed and deleted with API v1 (CORS-enabled).
+Creating needs the manage permission on the table, changing or deleting it
+on the view. A new view has no columns and shows no rows until they are set,
+so the client creates it and sends its settings right after; if that second
+request fails, the dialog says the view exists and continues as an edit of
+it. v1 `updateView` changes only the keys it receives, but sending `columns`
+alone makes the server rebuild the column settings without the read-only and
+mandatory flags, so the full `columnSettings` is always sent. Layout (tiles,
+gallery) and card settings are never sent and stay as they are; an empty
+emoji is ignored by the server, so an emoji cannot be removed here. The
+filter uses the same model as the local filter (OR-ed groups of AND-ed
+rules, the same operators and `@` placeholders), so the local filter and
+sort of a table can be saved as a view; search text cannot. The server
+evaluates view filters in SQL, which can differ slightly from the local
+evaluation (for example case sensitivity, or `@my-name` matching the display
+name); after saving, the view shows what the server selects. After a change
+the view is downloaded again. Deleting a view removes it and its shares on
+the server (the table's rows stay) and its cache and per-view settings on
+the device. The per-column flags apply in the Nextcloud web interface; rows
+of views stay read-only here (see below).
 
 **Add another.** The option and the remembered values are stored per table or
 view in IndexedDB (meta store, `entry:<node key>`), so they survive a reload.

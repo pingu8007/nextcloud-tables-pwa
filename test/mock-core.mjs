@@ -147,10 +147,15 @@ export function handle(state, req, { cors = false, redirectUri = '' } = {}) {
     const limit = Number(url.searchParams.get('limit') ?? 1e9), offset = Number(url.searchParams.get('offset') ?? 0)
     return list.slice(offset, offset + limit)
   }
-  const viewRows = (v) => state.rows.filter((r) => v.filter.every((g) => g.every((f) => {
-    const id = Number(String(f.value).replace('@selection-id-', ''))
-    return r.data.find((d) => d.columnId === f.columnId)?.value === id
-  }))).map((r) => ({ ...r, data: r.data.filter((d) => v.columns.includes(d.columnId)) }))
+  // groups are OR-ed, rules AND-ed; only selection equality is evaluated, other rules match.
+  // A view without columns has no rows, as on the server.
+  const ruleMatches = (r, f) => {
+    if (!String(f.value).startsWith('@selection-id-')) return true
+    return r.data.find((d) => d.columnId === f.columnId)?.value === Number(String(f.value).slice(14))
+  }
+  const viewRows = (v) => !v.columns.length ? [] : state.rows
+    .filter((r) => r.tableId === v.tableId && (!v.filter?.length || v.filter.some((g) => g.every((f) => ruleMatches(r, f)))))
+    .map((r) => ({ ...r, data: r.data.filter((d) => v.columns.includes(d.columnId)) }))
   const setData = (r, data) => {
     for (const [k, val] of Object.entries(data)) {
       const cell = r.data.find((d) => d.columnId === Number(k))
@@ -184,6 +189,32 @@ export function handle(state, req, { cors = false, redirectUri = '' } = {}) {
     if (req.method === 'DELETE') { state.rows = state.rows.filter((x) => x !== r); return send(200, r, corsV1) }
   }
   // ---- structure ----
+  if (req.method === 'POST' && (m = path.match(/^\/tables\/(\d+)\/views$/))) {
+    if (!json.title) return send(400, { message: 'title is required' }, corsV1)
+    const v = { id: state.nextTableId++, title: json.title, emoji: json.emoji ?? null, tableId: Number(m[1]), ownership: u, ownerDisplayName: u,
+      description: '', columns: [], columnSettings: [], sort: [], filter: [], isShared: false, onSharePermissions: null, rowsCount: 0, layout: 'table' }
+    state.views.push(v)
+    return send(200, v, corsV1)
+  }
+  if ((m = path.match(/^\/views\/(\d+)$/)) && (req.method === 'PUT' || req.method === 'DELETE')) {
+    const v = state.views.find((x) => x.id === Number(m[1]))
+    if (!v) return send(404, { message: 'View not found' }, corsV1)
+    if (req.method === 'DELETE') { state.views = state.views.filter((x) => x !== v); return send(200, v, corsV1) }
+    const d = json.data ?? {}
+    // like Tables v1: only the keys sent change; empty title/emoji are ignored
+    if (d.title) v.title = d.title
+    if (d.emoji) v.emoji = d.emoji
+    if (d.description !== undefined) v.description = d.description
+    if (d.columns && !d.columnSettings) d.columnSettings = d.columns.map((columnId, order) => ({ columnId, order })) // the old format drops the flags
+    if (d.columnSettings) {
+      v.columnSettings = d.columnSettings.map((s) => ({ columnId: s.columnId, order: s.order, readonly: !!s.readonly, mandatory: !!s.mandatory }))
+      v.columns = [...v.columnSettings].sort((a, b) => a.order - b.order).map((s) => s.columnId)
+    }
+    if (d.filter) v.filter = d.filter
+    if (d.sort) v.sort = d.sort
+    v.rowsCount = viewRows(v).length
+    return send(200, v, corsV1)
+  }
   if (req.method === 'POST' && path === '/tables') {
     if (!json.title) return send(400, { message: 'title is required' }, corsV1)
     const t = { id: state.nextTableId++, title: json.title, emoji: json.emoji ?? null, ownership: u, ownerDisplayName: u, description: '', archived: false, favorite: false, isShared: false, onSharePermissions: null, rowsCount: 0, columnOrder: [] }
