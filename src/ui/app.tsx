@@ -120,36 +120,52 @@ export function App() {
   const shownActions = node && !ncLocked ? actions : null
   const hasDesc = !!(node && !ncLocked && node.description?.trim())
   // favorites can only be changed through OCS (API v2)
-  const favButton = (() => {
+  const favAction: HeaderAction | null = (() => {
     if (!node || ncLocked) return null
     const a = accounts?.find((x) => x.id === node.acc)
-    const can = !!a && ocsUsable(a) && online && !sync[node.acc]?.unreachable
     const why = !a || !ocsUsable(a) ? '這台伺服器沒有開放跨來源使用 OCS，無法在這裡變更我的最愛'
-      : !online || sync[node.acc]?.unreachable ? '連線後才能變更我的最愛' : null
-    return (
-      <button class={`header-btn small fav-btn${node.favorite ? ' on' : ''}`} disabled={!can} aria-pressed={node.favorite}
-        title={why ?? (node.favorite ? '從我的最愛移除' : '加入我的最愛')} aria-label={node.favorite ? '從我的最愛移除' : '加入我的最愛'}
-        onClick={() => setFavorite(a!, node, !node.favorite).catch((e) => setFavError(errorText(e)))}>
-        <Icon name={node.favorite ? 'star' : 'star-outline'} size={20} />
-      </button>
-    )
-  })()
-  // what fits: the title keeps at least TITLE_MIN; optional buttons come in their order,
-  // then the app name next to the sidebar button
-  const layout = (() => {
-    const BTN = 44 + 4, SMALL = 36 + 8, TITLE_MIN = 120, BRAND = 116
-    const narrow = typeof matchMedia === 'function' && matchMedia('(max-width: 1024px)').matches
-    let free = headerW - 8 - TITLE_MIN - (narrow ? BTN : 0) - BTN /* sync */ - (online ? 0 : BTN)
-    if (node && !ncLocked) {
-      free -= SMALL + (hasDesc && roReasons.length ? SMALL + 4 : hasDesc || roReasons.length ? SMALL : 0)
+      : !online || sync[node.acc]?.unreachable ? '連線後才能變更我的最愛' : undefined
+    return {
+      icon: node.favorite ? 'star' : 'star-outline', label: node.favorite ? '從我的最愛移除' : '加入我的最愛',
+      pressed: !!node.favorite, disabledReason: why,
+      run: () => { setFavorite(a!, node, !node.favorite).catch((e) => setFavError(errorText(e))) },
     }
-    const n = shownActions?.optional.length ?? 0
-    if (shownActions) free -= BTN // add
-    let fit = 0
-    while (fit < n && (fit + 1) * BTN + (fit + 1 < n ? BTN : 0) <= free) fit++
-    const used = fit * BTN + (fit < n ? BTN : 0)
-    return { fit, brand: headerW > 0 && free - used >= BRAND }
   })()
+  const syncAction: HeaderAction = {
+    icon: 'refresh', label: '立即同步', run: () => fullSync(true, true), disabledReason: online ? undefined : '離線中',
+  }
+  const hasInfo = hasDesc || roReasons.length > 0
+
+  // What fits. Things give way in this order until the title keeps TITLE_MIN:
+  // the app name, the optional actions from the last, the second icon of the info capsule,
+  // then sync, favorite and add go to the "more" menu.
+  const layout = (() => {
+    const BTN = 48, FAV = 44, PILL1 = 44, PILL2 = 66, TITLE_MIN = 64, BRAND = 116
+    const narrow = typeof matchMedia === 'function' && matchMedia('(max-width: 1024px)').matches
+    const n = shownActions?.optional.length ?? 0
+    const st = { brand: true, fit: n, pillBoth: hasDesc && roReasons.length > 0, sync: true, fav: !!favAction, add: !!shownActions }
+    const width = () => 8 + (narrow ? BTN : 0) + (st.brand ? BRAND : 0) + TITLE_MIN
+      + (st.fav ? FAV : 0) + (hasInfo ? (st.pillBoth ? PILL2 : PILL1) : 0)
+      + (st.add ? BTN : 0) + (st.sync ? BTN : 0) + st.fit * BTN
+      + (st.fit < n || !st.sync || (favAction && !st.fav) || (shownActions && !st.add) ? BTN : 0)
+    const steps: (() => boolean)[] = [
+      () => st.brand && !(st.brand = false),
+      ...Array.from({ length: n }, () => () => st.fit > 0 && !!st.fit--),
+      () => st.pillBoth && !(st.pillBoth = false),
+      () => st.sync && !(st.sync = false),
+      () => st.fav && !(st.fav = false),
+      () => st.add && !(st.add = false),
+    ]
+    if (headerW > 0) for (const step of steps) { if (width() <= headerW) break; step() }
+    else st.brand = false
+    return st
+  })()
+  const menuItems: HeaderAction[] = [
+    ...(favAction && !layout.fav ? [favAction] : []),
+    ...(shownActions && !layout.add ? [shownActions.add] : []),
+    ...(!layout.sync ? [syncAction] : []),
+    ...(shownActions?.optional.slice(layout.fit) ?? []),
+  ]
 
   return (
     <>
@@ -163,31 +179,38 @@ export function App() {
           ? <a class="brand" href={nc.home} title="回到 Nextcloud"><Icon name="table" size={24} /><span>Tables</span></a>
           : <div class="brand"><Icon name="table" size={24} /><span>Tables</span></div>)}
         <div class="title">
-          {favButton}
+          {favAction && layout.fav && (
+            <button class={`header-btn small fav-btn${favAction.pressed ? ' on' : ''}`} disabled={!!favAction.disabledReason}
+              aria-pressed={favAction.pressed} title={favAction.disabledReason ?? favAction.label} aria-label={favAction.label}
+              onClick={favAction.run}>
+              <Icon name={favAction.icon} size={20} />
+            </button>
+          )}
           {node && !ncLocked && <span class="title-text">{`${node.emoji ?? ''} ${node.title}`}</span>}
-          {(hasDesc || roReasons.length > 0) && (
+          {hasInfo && (
             <button class="info-pill" onClick={() => setNodeInfo(true)} aria-haspopup="dialog"
               title={roReasons.length ? '資訊（唯讀，點擊查看原因）' : '資訊'} aria-label={roReasons.length ? '資訊，唯讀' : '資訊'}>
-              {hasDesc && <Icon name="info" size={18} />}
+              {hasDesc && (layout.pillBoth || !roReasons.length) && <Icon name="info" size={18} />}
               {roReasons.length > 0 && <Icon name="lock" size={18} />}
             </button>
           )}
         </div>
-        {!online && <span class="header-btn" title="離線中" role="img" aria-label="離線中"><Icon name="cloud-off" /></span>}
-        {shownActions && <ActionButton a={shownActions.add} />}
-        <button class={`header-btn${anyRunning ? ' spin' : ''}`} onClick={() => fullSync(true, true)} disabled={!online}
-          title="立即同步" aria-label="立即同步">
-          <Icon name="refresh" />
-        </button>
+        {shownActions && layout.add && <ActionButton a={shownActions.add} />}
+        {layout.sync && (
+          <button class={`header-btn${anyRunning ? ' spin' : ''}`} onClick={syncAction.run} disabled={!online}
+            title={online ? '立即同步' : '立即同步：離線中'} aria-label="立即同步">
+            <Icon name="refresh" />
+          </button>
+        )}
         {shownActions?.optional.slice(0, layout.fit).map((a) => <ActionButton key={a.label} a={a} />)}
-        {shownActions && layout.fit < shownActions.optional.length && (
+        {menuItems.length > 0 && (
           <button class="header-btn more-btn" onClick={() => setMoreOpen((o) => !o)} aria-haspopup="menu" aria-expanded={moreOpen} title="更多功能" aria-label="更多功能">
             <Icon name="dots" />
           </button>
         )}
-        {moreOpen && shownActions && (
+        {moreOpen && menuItems.length > 0 && (
           <div class="header-menu" role="menu">
-            {shownActions.optional.slice(layout.fit).map((a) => (
+            {menuItems.map((a) => (
               <button key={a.label} role="menuitem" class={a.pressed ? 'on' : ''} disabled={!!a.disabledReason}
                 onClick={() => { setMoreOpen(false); a.run() }}>
                 <Icon name={a.icon} size={20} />
