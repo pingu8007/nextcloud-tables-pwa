@@ -138,9 +138,9 @@ export function App() {
 
   // What fits. Things give way in this order until the title keeps TITLE_MIN:
   // the app name, the optional actions from the last, the second icon of the info capsule,
-  // then sync, favorite and add go to the "more" menu.
+  // then sync, and then favorite and add together, go to the "more" menu.
   const layout = (() => {
-    const BTN = 48, FAV = 44, PILL1 = 44, PILL2 = 66, TITLE_MIN = 64, BRAND = 116
+    const BTN = 48, FAV = 44, PILL1 = 44, PILL2 = 66, TITLE_MIN = 120, BRAND = 116
     const narrow = typeof matchMedia === 'function' && matchMedia('(max-width: 1024px)').matches
     const n = shownActions?.optional.length ?? 0
     const st = { brand: true, fit: n, pillBoth: hasDesc && roReasons.length > 0, sync: true, fav: !!favAction, add: !!shownActions }
@@ -153,8 +153,8 @@ export function App() {
       ...Array.from({ length: n }, () => () => st.fit > 0 && !!st.fit--),
       () => st.pillBoth && !(st.pillBoth = false),
       () => st.sync && !(st.sync = false),
-      () => st.fav && !(st.fav = false),
-      () => st.add && !(st.add = false),
+      // favorite and add go together, so the row does not look lopsided
+      () => (st.fav || st.add) && !(st.fav = st.add = false),
     ]
     if (headerW > 0) for (const step of steps) { if (width() <= headerW) break; step() }
     else st.brand = false
