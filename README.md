@@ -83,6 +83,20 @@ The production build writes a strict Content Security Policy into
 `index.html` (see `vite.config.ts`). `connect-src` allows any `https:` origin
 because users can add any Nextcloud server.
 
+### Build information
+
+Every build records what it was made from, shown under 關於 in the settings:
+the version from `package.json`, the full commit hash (linked to GitHub) and
+the commit date, read from git at build time (`buildInfo` in
+`vite.config.ts`). A build from a working tree with uncommitted changes to
+tracked files is marked as such; a build without git shows the commit as
+unknown. The commit date is used instead of the build time so that the same
+commit gives the same files. The Nextcloud app build fails if `package.json`
+and `appinfo/info.xml` disagree on the version.
+
+This is what the build reports about itself, not a proof: a modified copy
+can show any commit.
+
 ### Demo build
 
 `npm run build:demo` builds into `dist-demo/` a version that talks to a fake

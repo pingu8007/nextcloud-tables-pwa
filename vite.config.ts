@@ -1,5 +1,6 @@
 import { defineConfig, type Plugin } from 'vite'
 import { build as esbuild } from 'esbuild'
+import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join, relative, resolve } from 'node:path'
@@ -30,6 +31,30 @@ function csp(demo: boolean): Plugin {
       }
       return html
     },
+  }
+}
+
+/**
+ * What this build was made from, shown in the settings. The commit date is used rather than
+ * the build time, so the same commit builds the same files. "dirty": the working tree had
+ * uncommitted changes. Without git (a source archive), the commit is unknown.
+ */
+function buildInfo(mode: string) {
+  const pkg = JSON.parse(readFileSync('package.json', 'utf8'))
+  if (mode === 'nextcloud') {
+    const info = readFileSync('nextcloud-app/appinfo/info.xml', 'utf8').match(/<version>([^<]+)<\/version>/)?.[1]
+    if (info !== pkg.version) throw new Error(`version mismatch: package.json ${pkg.version}, info.xml ${info}`)
+  }
+  const git = (...args: string[]) => {
+    try { return execFileSync('git', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim() } catch { return '' }
+  }
+  const commit = git('rev-parse', 'HEAD')
+  return {
+    version: pkg.version as string,
+    commit: commit || null,
+    date: commit ? git('log', '-1', '--format=%cI') : null,
+    dirty: commit ? git('status', '--porcelain', '--untracked-files=no') !== '' : false,
+    repo: (pkg.repository.url as string).replace(/^git\+/, '').replace(/\.git$/, ''),
   }
 }
 
@@ -76,6 +101,7 @@ export default defineConfig(({ mode }) => ({
   base: './',
   // mode "nextcloud": client for the tables_pwa Nextcloud app (see nextcloud-app/)
   esbuild: { jsx: 'automatic', jsxImportSource: 'preact' },
+  define: { __BUILD_INFO__: JSON.stringify(buildInfo(mode)) },
   build: {
     target: 'es2020',
     sourcemap: false,

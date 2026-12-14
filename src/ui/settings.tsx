@@ -130,6 +130,28 @@ export function Settings({ accounts, onClose, onRelogin, updateReady, onUpdate }
       <div class="section-title">背景同步支援</div>
       <p class="hint">{bgSupport.join('・')}</p>
       <p class="hint">釘選（圖釘）的表格與檢視會在背景更新；其餘僅在開啟時更新。省流量模式下不在背景下載。編輯需要連線。</p>
+
+      <div class="section-title">關於</div>
+      <BuildInfo />
     </Modal>
+  )
+}
+
+/** Version and the commit this build was made from. */
+function BuildInfo() {
+  const b = __BUILD_INFO__
+  const kind = import.meta.env.VITE_DEMO ? '示範版' : isNextcloudBuild ? 'Nextcloud app' : 'PWA'
+  return (
+    <dl class="build-info">
+      <dt>版本</dt><dd>{b.version}（{kind}）</dd>
+      <dt>來源</dt>
+      <dd>
+        {b.commit
+          ? <a href={`${b.repo}/commit/${b.commit}`} target="_blank" rel="noopener noreferrer"><code>{b.commit.slice(0, 12)}</code></a>
+          : '不明（不是從 git 原始碼建置）'}
+        {b.date && `，${b.date.slice(0, 10)}`}
+      </dd>
+      {b.dirty && <><dt /><dd class="warn">這個版本含有未提交的修改，與上述 commit 的內容不完全相同。</dd></>}
+    </dl>
   )
 }
