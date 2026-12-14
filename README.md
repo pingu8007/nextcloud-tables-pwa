@@ -30,7 +30,8 @@ A PWA client for [Nextcloud Tables][tables] that works offline for viewing
 - Small footprint for low-end phones: IndexedDB storage, filtering and
   sorting in a Web Worker, virtual scrolling (about 30 rows in the DOM), about
   30 KB gzipped of JavaScript
-- Adjustable frozen columns, limited to a share of the screen width
+- Adjustable frozen columns (none by default; kept per table or view),
+  limited to a share of the screen width
 - Column widths fit their content: measured in the query worker from up to
   1000 cached rows per column, between a minimum and a cap (320 px, 420 px
   for long text); a few values far longer than the rest are cut off instead

@@ -53,7 +53,7 @@ export function TableScreen({ acc, node, sync, online }: { acc: Account; node: N
   const [, force] = useState(0)
   const gridRef = useRef<HTMLDivElement>(null)
   const [scroll, setScroll] = useState({ top: 0, height: 600, width: 800 })
-  const [freeze, setFreeze] = useState(1)
+  const [freeze, setFreeze] = useState(0)
 
   const ctx = { userId: acc.userId, displayName: acc.displayName }
 
@@ -92,7 +92,7 @@ export function TableScreen({ acc, node, sync, online }: { acc: Account; node: N
       if (!alive) return
       setQuery(saved)
       setSearchText(saved.search)
-      setFreeze((await getMeta<number>(`freeze:${node.key}`)) ?? 1)
+      setFreeze((await getMeta<number>(`freeze:${node.key}`)) ?? 0) // none until the user freezes some
       const font = getComputedStyle(document.body).fontFamily
       const r = await queryClient.send({ type: 'open', key: node.key, query: saved, ctx, font })
       if (!alive) return
