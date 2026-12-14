@@ -40,6 +40,8 @@ export function createState() {
     nextRowId: 5000,
     nextTableId: 100,
     nextColumnId: 100,
+    shares: [{ id: 1, nodeType: 'table', nodeId: 1, sender: 'alice', receiver: 'bob', receiverDisplayName: 'Bob', receiverType: 'user', permissionRead: true, permissionCreate: true, permissionUpdate: true, permissionDelete: false, permissionManage: false, createdAt: '2026-01-02 03:04:05', lastEditAt: '2026-01-02 03:04:05' }],
+    nextShareId: 10,
     log: [],
     clock: 0,
   }
@@ -283,6 +285,29 @@ export function handle(state, req, { cors = false, redirectUri = '' } = {}) {
     if (!r) return send(404, { message: 'Row not found' }, corsV1)
     state.rows = state.rows.filter((x) => x !== r)
     return send(200, r, corsV1)
+  }
+  // shares (like Tables v1: listing needs manage; the mock user owns everything)
+  if (req.method === 'GET' && (m = path.match(/^\/(table|view)s\/(\d+)\/shares$/))) {
+    return send(200, state.shares.filter((x) => x.nodeType === m[1] && x.nodeId === Number(m[2])), corsV1)
+  }
+  if (req.method === 'POST' && path === '/shares') {
+    if (!json.receiver || !json.receiverType) return send(400, { message: 'receiver required' }, corsV1)
+    const sh = { id: state.nextShareId++, nodeType: json.nodeType, nodeId: Number(json.nodeId), sender: u, receiver: json.receiver,
+      receiverDisplayName: json.receiver, receiverType: json.receiverType, permissionRead: !!json.permissionRead, permissionCreate: !!json.permissionCreate,
+      permissionUpdate: !!json.permissionUpdate, permissionDelete: !!json.permissionDelete, permissionManage: !!json.permissionManage,
+      createdAt: '2026-01-02 03:04:05', lastEditAt: '2026-01-02 03:04:05' }
+    state.shares.push(sh)
+    return send(200, sh, corsV1)
+  }
+  if ((m = path.match(/^\/shares\/(\d+)$/))) {
+    const sh = state.shares.find((x) => x.id === Number(m[1]))
+    if (!sh) return send(404, { message: 'Share not found' }, corsV1)
+    if (req.method === 'PUT') {
+      const key = 'permission' + json.permissionType[0].toUpperCase() + json.permissionType.slice(1)
+      sh[key] = !!json.permissionValue
+      return send(200, sh, corsV1)
+    }
+    if (req.method === 'DELETE') { state.shares = state.shares.filter((x) => x !== sh); return send(200, sh, corsV1) }
   }
   return send(404, { message: 'no route ' + path }, corsV1)
 }

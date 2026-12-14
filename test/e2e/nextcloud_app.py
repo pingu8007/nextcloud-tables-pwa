@@ -38,7 +38,7 @@ with sync_playwright() as p:
     page.screenshot(path=OUT + 'nc-01-nav.png')
     first_table = page.locator('.nav-section .nav-item:not(.child):has(.meta span)').first  # a table with rows
     first_table.click()
-    page.wait_for_selector('.grid-row:not(.head) .cell.first span:not(.placeholder)', timeout=30000)
+    page.wait_for_selector('.card .card-title span:not(.placeholder)', timeout=30000)
     print('status:', page.inner_text('.statusline').replace('\n', ' | '))
     page.screenshot(path=OUT + 'nc-02-table.png')
     for _ in range(40):
@@ -51,10 +51,10 @@ with sync_playwright() as p:
     page.reload()
     page.wait_for_selector('.statusline:has-text("離線中")', timeout=15000)
     try:
-        page.wait_for_selector('.grid-row:not(.head) .cell.first span:not(.placeholder)', timeout=10000)
+        page.wait_for_selector('.card .card-title span:not(.placeholder)', timeout=10000)
     except Exception:
         page.screenshot(path=OUT + 'nc-offline-fail.png'); print('offline body:', page.inner_text('body')[:300].replace('\n',' | ')); print(errs[-6:]); raise
-    page.click('.grid-row:not(.head) >> nth=0')
+    page.click('.card >> nth=0')
     page.wait_for_selector('.modal .notice:has-text("目前離線")')
     offline_readonly = page.locator('.modal footer button:has-text("儲存")').count() == 0
     print('offline read-only:', offline_readonly)
@@ -64,7 +64,7 @@ with sync_playwright() as p:
     # online again: edit goes straight to the server
     ctx.set_offline(False)
     page.wait_for_selector('.statusline:not(:has-text("離線中"))', timeout=15000)
-    page.click('.grid-row:not(.head) >> nth=0')
+    page.click('.card >> nth=0')
     page.wait_for_selector('.modal footer button:has-text("儲存")')
     heading = page.inner_text('.modal header h2')
     inp = page.locator('.modal input[type=text]').first

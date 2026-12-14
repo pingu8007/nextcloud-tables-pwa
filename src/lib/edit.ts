@@ -44,9 +44,23 @@ async function before(acc: Account, node: NodeMeta) {
   if (acc.authType === 'session') await assertSessionUser(acc)
 }
 
+/**
+ * Tables v1 answers a new row with createdBy/createdAt/lastEditBy/lastEditAt null. Until the
+ * next sync brings the server's values, fill in this user and now (UTC, as Tables reports).
+ */
+function withEditInfo<T extends { createdBy: string | null; createdAt: string | null; lastEditBy: string | null; lastEditAt: string | null }>(acc: Account, r: T, isNew: boolean): T {
+  if (r.lastEditAt) return r
+  const now = new Date().toISOString().slice(0, 19).replace('T', ' ')
+  return {
+    ...r,
+    lastEditBy: acc.userId, lastEditAt: now,
+    ...(isNew && !r.createdAt ? { createdBy: acc.userId, createdAt: now } : {}),
+  }
+}
+
 export async function createRow(acc: Account, node: NodeMeta, columns: Column[], cells: Record<number, CellValue>): Promise<StoredRow> {
   await before(acc, node)
-  const r = await clientFor(acc).createRowInTable(node.tableId, apiData(columns, cells))
+  const r = withEditInfo(acc, await clientFor(acc).createRowInTable(node.tableId, apiData(columns, cells)), true)
   const row = await storeRow(acc.id, r, columns)
   emit({ type: 'rows', acc: acc.id, tableId: node.tableId })
   return row
@@ -54,7 +68,7 @@ export async function createRow(acc: Account, node: NodeMeta, columns: Column[],
 
 export async function updateRow(acc: Account, node: NodeMeta, columns: Column[], rowId: number, changed: Record<number, CellValue>): Promise<StoredRow> {
   await before(acc, node)
-  const r = await clientFor(acc).updateRow(rowId, apiData(columns, changed))
+  const r = withEditInfo(acc, await clientFor(acc).updateRow(rowId, apiData(columns, changed)), false)
   const row = await storeRow(acc.id, r, columns)
   emit({ type: 'rows', acc: acc.id, tableId: node.tableId })
   return row

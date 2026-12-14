@@ -257,3 +257,23 @@ export function validate(c: Column, v: CellValue): string | null {
   }
   return null
 }
+
+/**
+ * Tables reports times as "Y-m-d H:i:s" in UTC (Nextcloud runs PHP in UTC). Shown in the
+ * device's time zone as "YYYY-MM-DD HH:mm"; anything else is shown as given.
+ */
+export function formatServerTime(s: string | null | undefined): string {
+  if (!s) return ''
+  const m = /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})(?::(\d{2}))?$/.exec(s)
+  if (!m) return s
+  const d = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +(m[6] ?? 0)))
+  const p = (n: number) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`
+}
+
+/** Card layout: whether a field has something to show (unchecked boxes count as empty). */
+export function cardFieldShown(c: Column, v: CellValue): boolean {
+  const k = kindOf(c)
+  if (k === 'selection-check') return checkValue(v)
+  return !isEmpty(v)
+}

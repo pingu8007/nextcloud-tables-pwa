@@ -1,9 +1,8 @@
 import { useEffect, useRef, useState } from 'preact/hooks'
 import { completeOAuth } from '../lib/auth'
-import type { Account } from '../lib/types'
+import type { Account, NodeMeta } from '../lib/types'
 import { AccountDialog } from './account-dialog'
 import { Icon } from './icons'
-import { Markdown } from './markdown'
 import { Modal } from './modal'
 import { Navigation } from './nav'
 import { readOnlyReasons } from './read-only'
@@ -14,6 +13,8 @@ import { Settings } from './settings'
 import { useAccounts, useNodes, useOnline, useRoute, useSyncState } from './store'
 import { TableScreen } from './table-screen'
 import type { HeaderAction, HeaderActions } from './header-actions'
+import { InfoDialog } from './info-dialog'
+import { ShareDialog } from './share-dialog'
 import { getSessionState, isNextcloudBuild, loginUrl, ncConfig, onSessionState } from '../nextcloud'
 
 const nc = isNextcloudBuild ? ncConfig() : null
@@ -73,6 +74,7 @@ export function App() {
   const [addAccount, setAddAccount] = useState<null | { server?: string; user?: string; mode?: 'oauth' | 'token' }>(null)
   const [settings, setSettings] = useState(false)
   const [nodeInfo, setNodeInfo] = useState(false)
+  const [shareFor, setShareFor] = useState<NodeMeta | null>(null)
   const [favError, setFavError] = useState<string | null>(null)
   const [newTableFor, setNewTableFor] = useState<Account | null>(null)
   const [toast, setToast] = useState<string | null>(null)
@@ -118,7 +120,6 @@ export function App() {
   const roReasons = node && !ncLocked ? readOnlyReasons(node, online, sync[node.acc]?.unreachable) : []
 
   const shownActions = node && !ncLocked ? actions : null
-  const hasDesc = !!(node && !ncLocked && node.description?.trim())
   // favorites can only be changed through OCS (API v2)
   const favAction: HeaderAction | null = (() => {
     if (!node || ncLocked) return null
@@ -134,7 +135,8 @@ export function App() {
   const syncAction: HeaderAction = {
     icon: 'refresh', label: '立即同步', run: () => fullSync(true, true), disabledReason: online ? undefined : '離線中',
   }
-  const hasInfo = hasDesc || roReasons.length > 0
+  // the info dialog always has the owner and edit times
+  const hasInfo = !!(node && !ncLocked)
 
   // What fits. Things give way in this order until the title keeps TITLE_MIN:
   // the app name, the optional actions from the last, the second icon of the info capsule,
@@ -143,7 +145,7 @@ export function App() {
     const BTN = 48, FAV = 44, PILL1 = 44, PILL2 = 66, TITLE_MIN = 120, BRAND = 116
     const narrow = typeof matchMedia === 'function' && matchMedia('(max-width: 1024px)').matches
     const n = shownActions?.optional.length ?? 0
-    const st = { brand: true, fit: n, pillBoth: hasDesc && roReasons.length > 0, sync: true, fav: !!favAction, add: !!shownActions }
+    const st = { brand: true, fit: n, pillBoth: roReasons.length > 0, sync: true, fav: !!favAction, add: !!shownActions }
     const width = () => 8 + (narrow ? BTN : 0) + (st.brand ? BRAND : 0) + TITLE_MIN
       + (st.fav ? FAV : 0) + (hasInfo ? (st.pillBoth ? PILL2 : PILL1) : 0)
       + (st.add ? BTN : 0) + (st.sync ? BTN : 0) + st.fit * BTN
@@ -190,7 +192,7 @@ export function App() {
           {hasInfo && (
             <button class="info-pill" onClick={() => setNodeInfo(true)} aria-haspopup="dialog"
               title={roReasons.length ? '資訊（唯讀，點擊查看原因）' : '資訊'} aria-label={roReasons.length ? '資訊，唯讀' : '資訊'}>
-              {hasDesc && (layout.pillBoth || !roReasons.length) && <Icon name="info" size={18} />}
+              {(layout.pillBoth || !roReasons.length) && <Icon name="info" size={18} />}
               {roReasons.length > 0 && <Icon name="lock" size={18} />}
             </button>
           )}
@@ -259,17 +261,14 @@ export function App() {
           <p>{favError}</p>
         </Modal>
       )}
-      {nodeInfo && node && (hasDesc || roReasons.length > 0) && (
-        <Modal title={`${node.emoji ?? ''} ${node.title}`.trim()} onClose={() => setNodeInfo(false)}
-          footer={<button class="btn primary" onClick={() => setNodeInfo(false)}>關閉</button>}>
-          {/* one section per kind of information; empty ones are left out */}
-          <div class="info-sections">
-            {hasDesc && <section><h3>說明</h3><Markdown source={node.description!} /></section>}
-            {roReasons.length > 0 && (
-              <section><h3><Icon name="lock" size={16} /> 只能檢視</h3>{roReasons.map((r) => <p key={r}>{r}</p>)}</section>
-            )}
-          </div>
-        </Modal>
+      {nodeInfo && node && !ncLocked && (
+        <InfoDialog acc={accounts?.find((a) => a.id === node.acc)} node={node} roReasons={roReasons} dataEdit={actions?.dataEdit}
+          online={online && !sync[node.acc]?.unreachable} onClose={() => setNodeInfo(false)}
+          onShareSettings={() => { setNodeInfo(false); setShareFor(node) }} />
+      )}
+      {shareFor && accounts?.find((a) => a.id === shareFor.acc) && (
+        <ShareDialog acc={accounts.find((a) => a.id === shareFor.acc)!} node={shareFor}
+          online={online && !sync[shareFor.acc]?.unreachable} onClose={() => setShareFor(null)} />
       )}
       {settings && accounts && (
         <Settings accounts={accounts} onClose={() => setSettings(false)} onRelogin={relogin}

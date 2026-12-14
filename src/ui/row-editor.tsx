@@ -5,7 +5,7 @@ import { EMPTY_MEMORY, loadEntryMemory, saveEntryMemory, type EntryMemory } from
 import { describeError } from '../lib/sync'
 import type { Account, CellValue, Column, NodeMeta, ViewRow } from '../lib/types'
 import {
-  checkValue, defaultValue, display, isEmpty, kindOf, normalizeLocal, sameValue, validate,
+  checkValue, defaultValue, display, formatServerTime, isEmpty, kindOf, normalizeLocal, sameValue, validate,
 } from '../lib/values'
 import { Markdown } from './markdown'
 import { Modal } from './modal'
@@ -144,11 +144,15 @@ function Field({ c, value, readonly, error, onChange, remember }: {
   )
 }
 
-export function RowEditor({ acc, node, columns, row, canUpdate, canDelete, online, unreachable = false, onClose }: {
+export function RowEditor({ acc, node, columns, row, template = null, onDuplicate, canUpdate, canDelete, online, unreachable = false, onClose }: {
   acc: Account
   node: NodeMeta
   columns: Column[]
   row: ViewRow | null
+  /** new row only: start from this row's values ("複製為新列") */
+  template?: ViewRow | null
+  /** existing row: offer to copy it into a new row; undefined when rows cannot be added */
+  onDuplicate?: (r: ViewRow) => void
   canUpdate: boolean
   canDelete: boolean
   online: boolean
@@ -165,7 +169,7 @@ export function RowEditor({ acc, node, columns, row, canUpdate, canDelete, onlin
   }
   const [values, setValues] = useState<Record<number, CellValue>>(() => {
     const v: Record<number, CellValue> = {}
-    for (const c of columns) v[c.id] = isNew ? defaultValue(c) : row!.cells[c.id] ?? null
+    for (const c of columns) v[c.id] = !isNew ? row!.cells[c.id] ?? null : template ? template.cells[c.id] ?? null : defaultValue(c)
     return v
   })
   // "再做一筆" (new rows only): kept per table or view, see entry-memory.ts
@@ -178,7 +182,7 @@ export function RowEditor({ acc, node, columns, row, canUpdate, canDelete, onlin
     loadEntryMemory(node.key).then((m) => {
       setMem(m)
       // fill remembered values into fields the user has not typed into yet
-      if (m.again) {
+      if (m.again && !template) {
         const b = blank(m)
         setValues((x) => Object.fromEntries(Object.entries(x).map(([id, v]) => [id, touched.current.has(Number(id)) ? v : b[Number(id)]])))
       }
@@ -255,7 +259,7 @@ export function RowEditor({ acc, node, columns, row, canUpdate, canDelete, onlin
   const editable = (isNew || canUpdate) && connected
 
   return (
-    <Modal title={isNew ? '新增列' : `編輯列 #${row!.id}`} onClose={onClose} footer={
+    <Modal title={isNew ? (template ? `新增列（複製自 #${template.id}）` : '新增列') : `編輯列 #${row!.id}`} onClose={onClose} footer={
       <>
         {isNew && editable && (
           <label class={`mem-chip again${mem.again ? ' on' : ''}`} title="儲存後保留對話框，繼續新增下一筆">
@@ -267,6 +271,9 @@ export function RowEditor({ acc, node, columns, row, canUpdate, canDelete, onlin
         {!isNew && canDelete && connected && (confirmDelete
           ? <><span class="error-text">確定刪除？</span><button class="btn danger" disabled={busy} onClick={() => run(() => deleteRow(acc, node, row!.id))}>刪除</button><button class="btn" onClick={() => setConfirmDelete(false)}>取消</button></>
           : <button class="btn danger" onClick={() => setConfirmDelete(true)}>刪除</button>)}
+        {!isNew && onDuplicate && connected && !confirmDelete && (
+          <button class="btn" onClick={() => onDuplicate(row!)} title="以這一列的內容開啟新增畫面">複製為新列</button>
+        )}
         <span class="spacer" />
         <button class="btn" onClick={onClose}>{editable ? '取消' : '關閉'}</button>
         {editable && <button class="btn primary" onClick={save} disabled={busy}>{busy ? '儲存中…' : '儲存'}</button>}
@@ -290,7 +297,7 @@ export function RowEditor({ acc, node, columns, row, canUpdate, canDelete, onlin
             } : undefined} />
         ))}
         {!isNew && row && (
-          <div class="hint">建立：{row.createdBy}，{row.createdAt}　最後編輯：{row.lastEditBy}，{row.lastEditAt}</div>
+          <div class="hint">建立：{row.createdBy}，{formatServerTime(row.createdAt)}　最後編輯：{row.lastEditBy}，{formatServerTime(row.lastEditAt)}</div>
         )}
       </form>
     </Modal>

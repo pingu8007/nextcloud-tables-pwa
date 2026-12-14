@@ -86,6 +86,11 @@ export interface NodeMeta {
   columnSettings?: ColumnSetting[]
   /** tables only: default sort and column order */
   columnOrder?: { columnId: number; order: number }[]
+  /** when and by whom the table or view itself (not its rows) was created and last changed */
+  createdBy?: string
+  createdAt?: string
+  lastEditBy?: string
+  lastEditAt?: string
   /** client side bookkeeping */
   offline: boolean // pinned for background sync
   lastSyncedAt?: number

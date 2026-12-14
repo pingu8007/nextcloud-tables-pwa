@@ -16,4 +16,6 @@ export interface HeaderActions {
   add: HeaderAction
   /** shown in this order when there is room, else in the "more" menu */
   optional: HeaderAction[]
+  /** the most recently changed cached row, for the info dialog */
+  dataEdit?: { by: string; at: string } | null
 }

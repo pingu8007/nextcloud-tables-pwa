@@ -16,8 +16,24 @@ A PWA client for [Nextcloud Tables][tables] that works offline for viewing
   (needs a connection). Rows of views are read-only
 - Rich text cells shown formatted (Markdown) in the row dialog; the list
   shows them as plain text
-- An info capsule in the header (shown when there is something to show) opens
-  the description of the table or view and why it is read-only, if it is
+- Card layout for phones: each row as a card with its title (first column)
+  and the fields that have a value. Narrow screens (up to 640 px) open in it;
+  the toolbar switches between cards and the grid, remembered per table or
+  view on the device. Cards are virtualized like the grid
+- Columns hidden on this device only, per table or view (toolbar 欄位); the
+  server is not changed
+- Statistics of the rows shown (after filter and search): sum, average,
+  minimum and maximum of numbers, counts per option, checked boxes, date
+  ranges, filled and distinct values. Computed from the cached rows, offline
+  too
+- 複製為新列 (copy to a new row) in the row dialog
+- An info capsule in the header opens the description of the table or view,
+  why it is read-only (if it is), when its data and its settings were last
+  changed and by whom, the owner, your permissions on a shared one, and, for
+  those who can manage it, who it is shared with
+- Share settings (manage permission and a connection): add users and groups,
+  change their permissions, remove shares. Finding users and groups needs
+  OCS (Nextcloud app build, or CORS for OCS); otherwise type the exact id
 - Favorites (star in the header, always shown; changing it needs OCS, see
   below)
 - CSV export of the cached rows, also offline
@@ -476,8 +492,8 @@ locally and work offline.
 - Safari and Firefox do not support Periodic Background Sync; pinned items
   refresh when the app is opened.
 - Deleting tables and views needs "允許刪除表格與視圖" in the settings.
-  Creating user/group or relation columns, import, sharing and Contexts are
-  not supported yet. Rich text is edited as Markdown source.
+  Creating user/group or relation columns, import, link shares and Contexts
+  are not supported yet. Rich text is edited as Markdown source.
 - Favorites need OCS (Nextcloud app build, or CORS for OCS).
 
 ## Testing

@@ -197,6 +197,30 @@ export class TablesClient {
     await this.req<unknown>(`/ocs/v2.php/apps/tables/api/2/favorites/${nodeType}/${nodeId}?format=json`,
       { method: on ? 'POST' : 'DELETE' }, { 'OCS-APIRequest': 'true' })
   }
+  // ---- shares (listing and changing them needs the manage permission) ----
+  listShares(nodeType: 'table' | 'view', nodeId: number) {
+    return this.req<ApiShare[]>(`${this.v1}/${nodeType}s/${nodeId}/shares`)
+  }
+  createShare(body: { nodeType: 'table' | 'view'; nodeId: number; receiver: string; receiverType: 'user' | 'group' } & SharePermissions) {
+    return this.req<ApiShare>(`${this.v1}/shares`, { method: 'POST', body })
+  }
+  updateSharePermission(shareId: number, permissionType: SharePermission, permissionValue: boolean) {
+    return this.req<ApiShare>(`${this.v1}/shares/${shareId}`, { method: 'PUT', body: { permissionType, permissionValue } })
+  }
+  deleteShare(shareId: number) {
+    return this.req<ApiShare>(`${this.v1}/shares/${shareId}`, { method: 'DELETE' })
+  }
+  /** Users and groups to share with (OCS; cross-origin it needs CORS for OCS). */
+  async searchSharees(search: string) {
+    const q = new URLSearchParams({ search, itemType: 'tables', itemId: '', limit: '10', format: 'json' })
+    q.append('shareTypes[]', '0'); q.append('shareTypes[]', '1')
+    const r = await this.req<{ ocs: { data: { id: string; label: string; source: string }[] } }>(
+      `/ocs/v2.php/core/autocomplete/get?${q}`, {}, { 'OCS-APIRequest': 'true' })
+    return r.ocs.data
+      .filter((x) => x.source === 'users' || x.source === 'groups')
+      .map((x) => ({ id: x.id, label: x.label, type: x.source === 'users' ? 'user' as const : 'group' as const }))
+  }
+
   /** v1 treats a missing `archived` as false, so every field is always sent. */
   updateTable(tableId: number, t: { title: string; emoji: string | null; archived: boolean }) {
     return this.req<ApiTable>(`${this.v1}/tables/${tableId}`, { method: 'PUT', body: t })
@@ -244,6 +268,10 @@ export interface ApiView {
   favorite?: boolean
   onSharePermissions: ApiPermissions | null
   rowsCount: number
+  createdBy?: string
+  createdAt?: string
+  lastEditBy?: string
+  lastEditAt?: string
 }
 
 export interface ApiTable {
@@ -259,8 +287,28 @@ export interface ApiTable {
   onSharePermissions: ApiPermissions | null
   rowsCount: number
   views?: ApiView[]
+  createdBy?: string
+  createdAt?: string
+  lastEditBy?: string
+  lastEditAt?: string
   columnOrder?: { columnId: number; order: number }[]
   sort?: { columnId: number; mode: 'ASC' | 'DESC' }[] | null
+}
+
+export type SharePermission = 'read' | 'create' | 'update' | 'delete' | 'manage'
+export interface SharePermissions {
+  permissionRead: boolean; permissionCreate: boolean; permissionUpdate: boolean; permissionDelete: boolean; permissionManage: boolean
+}
+export interface ApiShare extends SharePermissions {
+  id: number
+  nodeId: number
+  nodeType: string
+  sender: string
+  receiver: string
+  receiverDisplayName: string | null
+  receiverType: string // user | group | circle | link | remote
+  createdAt: string
+  lastEditAt: string
 }
 
 export interface ApiRow {
@@ -324,6 +372,8 @@ export function tableToNode(acc: string, userId: string, t: ApiTable, prev?: Nod
     permissions: effectivePermissions(userId, t),
     rowsCount: t.rowsCount ?? prev?.rowsCount ?? 0,
     columnOrder: t.columnOrder ?? prev?.columnOrder,
+    createdBy: t.createdBy ?? prev?.createdBy, createdAt: t.createdAt ?? prev?.createdAt,
+    lastEditBy: t.lastEditBy ?? prev?.lastEditBy, lastEditAt: t.lastEditAt ?? prev?.lastEditAt,
     sort: t.sort ?? [],
     offline: prev?.offline ?? false,
     lastSyncedAt: prev?.lastSyncedAt,
@@ -353,6 +403,8 @@ export function viewToNode(acc: string, userId: string, v: ApiView, prev?: NodeM
     sort: v.sort ?? [],
     columnIds: v.columns,
     columnSettings: v.columnSettings,
+    createdBy: v.createdBy ?? prev?.createdBy, createdAt: v.createdAt ?? prev?.createdAt,
+    lastEditBy: v.lastEditBy ?? prev?.lastEditBy, lastEditAt: v.lastEditAt ?? prev?.lastEditAt,
     offline: prev?.offline ?? false,
     lastSyncedAt: prev?.lastSyncedAt,
     lastOpenedAt: prev?.lastOpenedAt,

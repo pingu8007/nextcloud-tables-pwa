@@ -7,6 +7,8 @@ import { usePrefs } from './prefs'
 import { errorText } from './table-dialogs'
 import { TableSettingsDialog } from './table-dialogs'
 import { ColumnDialog } from './column-dialog'
+import { ColumnsDialog } from './columns-dialog'
+import { StatsDialog } from './stats-dialog'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
 import { getMeta, setMeta, tx, reqP } from '../lib/db'
 import { emit } from '../lib/bus'
@@ -14,6 +16,7 @@ import { syncAccount } from '../lib/sync'
 import type { Account, Column, LocalQuery, NodeMeta, ViewRow } from '../lib/types'
 import type { WorkerResponse } from '../workers/protocol'
 import { CellView, cellClass, columnWidth } from './cell'
+import { cardFieldShown, display, kindOf } from '../lib/values'
 import { Icon } from './icons'
 import { queryClient } from './query-client'
 import { QueryDialog } from './query-dialog'
@@ -27,6 +30,16 @@ const SHRINK_MARGIN = 24 // px; smaller refits that would narrow a column are ig
 const MAX_CHUNKS = 8
 /** blank rows after the last one, so floating buttons (ours, other libraries', extensions') don't cover it */
 const TAIL_ROWS = 2
+// card layout (keep in sync with .card-* in styles.css): fixed heights, so the list can be
+// virtualized like the grid; a card's height follows how many of its fields have a value
+const CARD_MAX_FIELDS = 8
+const CARD_GAP = 8
+const CARD_BASE = 20 + 2 + 24 // padding, border, title line
+const CARD_FIELD = 22
+const CARD_FIELDS_GAP = 6 // between the title and the fields
+const cardHeight = (n: number) => CARD_BASE + (n > 0 ? CARD_FIELDS_GAP + Math.min(n, CARD_MAX_FIELDS) * CARD_FIELD : 0) + CARD_GAP
+/** narrow screens open in the card layout until the user picks one for the table or view */
+const prefersCards = () => typeof matchMedia === 'function' && matchMedia('(max-width: 640px)').matches
 /** frozen columns may take at most this share of the grid width; the rest stays scrollable */
 const MAX_FROZEN_SHARE = 0.65
 
@@ -51,8 +64,15 @@ export function TableScreen({ acc, node, sync, online, onActions }: {
   const [query, setQuery] = useState<LocalQuery | null>(null)
   const [result, setResult] = useState<Result | null>(null)
   const [gen, setGen] = useState(0)
-  const [dialog, setDialog] = useState<null | 'filter' | 'sort'>(null)
-  const [editing, setEditing] = useState<ViewRow | 'new' | null>(null)
+  const [dialog, setDialog] = useState<null | 'filter' | 'sort' | 'columns' | 'stats'>(null)
+  // columns hidden on this device (meta hide:<key>)
+  const [hidden, setHidden] = useState<number[]>([])
+  // 'cards' or 'grid' (meta layout:<key>; unset follows the screen width)
+  const [layout, setLayout] = useState<'cards' | 'grid'>(prefersCards() ? 'cards' : 'grid')
+  /** card layout: number of fields with a value, per row in the current order */
+  const [cardFields, setCardFields] = useState<Uint8Array | null>(null)
+  // 'new', an existing row, or { copyOf } for a new row filled from an existing one
+  const [editing, setEditing] = useState<ViewRow | 'new' | { copyOf: ViewRow } | null>(null)
   // table settings, or the dialog of one column (an id, or 'new')
   const [structure, setStructure] = useState<null | 'table' | { column: number | 'new' }>(null)
   const [viewDialog, setViewDialog] = useState<ViewDialogMode | null>(null)
@@ -103,6 +123,9 @@ export function TableScreen({ acc, node, sync, online, onActions }: {
       setQuery(saved)
       setSearchText(saved.search)
       setFreeze((await getMeta<number>(`freeze:${node.key}`)) ?? 0) // none until the user freezes some
+      setHidden((await getMeta<number[]>(`hide:${node.key}`)) ?? [])
+      const savedLayout = await getMeta<'cards' | 'grid'>(`layout:${node.key}`)
+      if (savedLayout) setLayout(savedLayout)
       const font = getComputedStyle(document.body).fontFamily
       const r = await queryClient.send({ type: 'open', key: node.key, query: saved, ctx, font })
       if (!alive) return
@@ -179,11 +202,24 @@ export function TableScreen({ acc, node, sync, online, onActions }: {
     el.addEventListener('scroll', onScroll, { passive: true })
     onScroll()
     return () => { ro.disconnect(); el.removeEventListener('scroll', onScroll); cancelAnimationFrame(raf) }
-  }, [result !== null])
+  }, [result !== null, layout])
 
   const count = result?.count ?? 0
-  const first = Math.max(0, Math.floor(scroll.top / ROW_H) - 8)
-  const last = Math.min(count, Math.ceil((scroll.top + scroll.height) / ROW_H) + 8)
+  const cards = layout === 'cards'
+  // card offsets; until the field counts arrive every card takes the largest height
+  const cardTops = useMemo(() => {
+    if (!cards) return null
+    const tops = new Float64Array(count + 1)
+    for (let i = 0; i < count; i++) tops[i + 1] = tops[i] + cardHeight(cardFields && i < cardFields.length ? cardFields[i] : CARD_MAX_FIELDS)
+    return tops
+  }, [cards, count, cardFields])
+  const cardIndexAt = (y: number) => { // last card starting at or above y
+    let lo = 0, hi = count
+    while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (cardTops![mid] <= y) lo = mid; else hi = mid - 1 }
+    return lo
+  }
+  const first = cards ? Math.max(0, cardIndexAt(scroll.top) - 4) : Math.max(0, Math.floor(scroll.top / ROW_H) - 8)
+  const last = cards ? Math.min(count, cardIndexAt(scroll.top + scroll.height) + 5) : Math.min(count, Math.ceil((scroll.top + scroll.height) / ROW_H) + 8)
   const visible = useRef({ first, last })
   visible.current = { first, last }
 
@@ -211,7 +247,12 @@ export function TableScreen({ acc, node, sync, online, onActions }: {
   const genRef = useRef(gen)
   genRef.current = gen
 
-  const columns = result?.columns ?? []
+  const columns = useMemo(() => {
+    const all = result?.columns ?? []
+    const shown = all.filter((c) => !hidden.includes(c.id))
+    return shown.length ? shown : all
+  }, [result?.columns, hidden])
+  const hiddenCount = (result?.columns.length ?? 0) - columns.length
   // Widths are refitted after every sync. To keep the grid still, a column grows when its
   // content needs it but shrinks only by a clear margin.
   // A width saved on the server (web interface, or dragged here) wins unless the device
@@ -312,11 +353,48 @@ export function TableScreen({ acc, node, sync, online, onActions }: {
     emit({ type: 'nodes', acc: node.acc })
   }
 
+  // card layout: which fields of each row have a value (from the worker, for the card heights)
+  const fieldIds = columns.slice(1).map((c) => c.id).join(',')
+  useEffect(() => {
+    if (!cards || !result) return
+    let alive = true
+    queryClient.send({ type: 'cardFields', key: node.key, columnIds: columns.slice(1).map((c) => c.id) }).then((r) => {
+      if (alive && r.type === 'cardFields' && r.key === node.key) setCardFields(r.counts)
+    })
+    return () => { alive = false }
+  }, [cards, gen, fieldIds])
+  const changeLayout = () => {
+    const l = cards ? 'grid' : 'cards'
+    setLayout(l)
+    setMeta(`layout:${node.key}`, l)
+  }
+
   const filterCount = query?.filter.reduce((n, g) => n + g.length, 0) ?? 0
   const rowAt = (i: number) => chunks.current.get(Math.floor(i / CHUNK))?.[i % CHUNK]
 
   const rows = []
-  for (let i = first; i < last; i++) {
+  const [titleCol, ...fieldCols] = columns
+  for (let i = first; i < last && cards; i++) {
+    const r = rowAt(i)
+    const shown = r ? fieldCols.filter((c) => cardFieldShown(c, r.cells[c.id])).slice(0, CARD_MAX_FIELDS) : []
+    rows.push(
+      <div key={r ? r.id : `p${i}`} class="card-slot" style={{ top: `${cardTops![i]}px`, height: `${cardTops![i + 1] - cardTops![i]}px` }}>
+        <div class="card" role="listitem" tabIndex={0} onClick={() => r && setEditing(r)}
+          onKeyDown={(e) => { if (r && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); setEditing(r) } }}>
+          <div class={`card-title ${cellClass(titleCol)}`}>
+            {r ? (cardFieldShown(titleCol, r.cells[titleCol.id]) ? <CellView c={titleCol} v={r.cells[titleCol.id]} /> : <span class="hint">（{titleCol.title}未填）</span>)
+              : <span class="placeholder">…</span>}
+          </div>
+          {shown.length > 0 && (
+            <dl class="card-fields">
+              {shown.map((c) => <><dt title={c.title}>{c.title}</dt><dd><CellView c={c} v={r!.cells[c.id]} />{kindOf(c) === 'number-progress' && <span class="pct">{display(c, r!.cells[c.id])}</span>}</dd></>)}
+            </dl>
+          )}
+        </div>
+      </div>,
+    )
+  }
+  for (let i = first; i < last && !cards; i++) {
     const r = rowAt(i)
     rows.push(
       <div key={r ? r.id : `p${i}`} class="grid-row"
@@ -355,7 +433,8 @@ export function TableScreen({ acc, node, sync, online, onActions }: {
       ...(settings ? [settings] : []),
     ],
   }
-  const actionsKey = JSON.stringify([addReason, node.offline, result?.total, settings?.label, settings?.disabledReason])
+  actions.dataEdit = result?.lastEdit ?? null
+  const actionsKey = JSON.stringify([addReason, node.offline, result?.total, settings?.label, settings?.disabledReason, result?.lastEdit])
   useEffect(() => { onActions(actions) }, [actionsKey])
   useEffect(() => () => onActions(null), [])
 
@@ -366,17 +445,26 @@ export function TableScreen({ acc, node, sync, online, onActions }: {
           <Icon name="search" size={18} />
           <input type="search" placeholder="搜尋…" value={searchText} onInput={(e) => setSearchText(e.currentTarget.value)} aria-label="搜尋" />
         </div>
+        <button class="btn" onClick={changeLayout} aria-label={cards ? '改用表格檢視' : '改用卡片檢視'} title={cards ? '改用表格檢視' : '改用卡片檢視'}>
+          <Icon name={cards ? 'table' : 'cards'} size={18} /><span class="hide-sm">{cards ? '表格' : '卡片'}</span>
+        </button>
+        <button class="btn" onClick={() => setDialog('columns')} aria-label="顯示的欄位" title="顯示的欄位（只影響此裝置）">
+          <Icon name="columns" size={18} /><span class="hide-sm">欄位</span>{hiddenCount > 0 && <span class="count">−{hiddenCount}</span>}
+        </button>
         <button class="btn" onClick={() => setDialog('filter')} aria-label="篩選">
           <Icon name="filter" size={18} /><span class="hide-sm">篩選</span>{filterCount > 0 && <span class="count">{filterCount}</span>}
         </button>
         <button class="btn" onClick={() => setDialog('sort')} aria-label="排序">
           <Icon name="sort" size={18} /><span class="hide-sm">排序</span>{(query?.sort.length ?? 0) > 0 && <span class="count">{query!.sort.length}</span>}
         </button>
+        <button class="btn" onClick={() => setDialog('stats')} aria-label="統計" title="統計目前顯示的列" disabled={!result || !count}>
+          <Icon name="sigma" size={18} /><span class="hide-sm">統計</span>
+        </button>
       </div>
       <div class="statusline" role="status">
         <span>{result ? `${count} / ${result.total} 列` : '載入中…'}</span>
         <span>{relTime(node.lastSyncedAt)}</span>
-        {columns.length > 1 && (
+        {columns.length > 1 && !cards && (
           <span class="freeze" title="凍結（固定在左側）的欄數">
             <button class="step" onClick={() => changeFreeze(-1)} disabled={freeze <= 0} aria-label="減少凍結欄">−</button>
             凍結 {frozen} 欄{frozen < Math.min(freeze, columns.length) ? `（已依寬度自 ${freeze} 欄縮減）` : ''}
@@ -409,6 +497,10 @@ export function TableScreen({ acc, node, sync, online, onActions }: {
           <h2>{online ? '正在下載資料…' : '此表格尚未下載'}</h2>
           <p>{online ? '首次開啟需要從伺服器取得資料。' : '連線後開啟即可下載，並可用「圖釘」設為離線可用。'}</p>
         </div>
+      ) : cards ? (
+        <div class="grid cards" ref={gridRef} role="list" aria-label="資料列">
+          <div class="grid-inner" style={{ height: `${(cardTops?.[count] ?? 0) + 2 * CARD_BASE}px` }}>{rows}</div>
+        </div>
       ) : (
         <div class="grid" ref={gridRef} role="grid" aria-rowcount={count + 1}>
           <div class="grid-inner" style={{ height: `${ROW_H + (count + TAIL_ROWS) * ROW_H}px`, width: `${totalW}px` }}>
@@ -433,12 +525,21 @@ export function TableScreen({ acc, node, sync, online, onActions }: {
           </div>
         </div>
       )}
-      {dialog && query && result && (
+      {(dialog === 'filter' || dialog === 'sort') && query && result && (
         <QueryDialog mode={dialog} node={node} columns={result.allColumns.length ? result.allColumns : result.columns}
           visibleColumns={result.columns} query={query} onApply={(q) => { updateQuery(q); setDialog(null) }} onClose={() => setDialog(null)} />
       )}
+      {dialog === 'stats' && result && <StatsDialog node={node} columns={columns} onClose={() => setDialog(null)} />}
+      {dialog === 'columns' && result && (
+        <ColumnsDialog columns={result.columns} hidden={hidden} onClose={() => setDialog(null)}
+          onApply={(h) => { setHidden(h); setMeta(`hide:${node.key}`, h); setDialog(null) }} />
+      )}
       {editing && result && (
-        <RowEditor acc={acc} node={node} columns={result.columns} row={editing === 'new' ? null : editing}
+        <RowEditor key={editing === 'new' ? 'new' : 'copyOf' in editing ? `copy${editing.copyOf.id}` : editing.id}
+          acc={acc} node={node} columns={result.columns}
+          row={editing === 'new' || 'copyOf' in editing ? null : editing}
+          template={editing !== 'new' && 'copyOf' in editing ? editing.copyOf : null}
+          onDuplicate={addReason ? undefined : (r) => setEditing({ copyOf: r })}
           canUpdate={canUpdate} canDelete={canDelete} online={online} unreachable={sync?.unreachable} onClose={() => setEditing(null)} />
       )}
       {structure === 'table' && (
