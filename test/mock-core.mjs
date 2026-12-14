@@ -118,6 +118,13 @@ export function handle(state, req, { cors = false, redirectUri = '' } = {}) {
   if (p.startsWith('/ocs/')) {
     if (req.method === 'OPTIONS') return send(cors ? 204 : 405, undefined, corsProxy)
     if (!cors) return send(404, { message: 'no' })
+    const fm = p.match(/^\/ocs\/v2\.php\/apps\/tables\/api\/2\/favorites\/([01])\/(\d+)$/)
+    if (fm && (req.method === 'POST' || req.method === 'DELETE')) {
+      const n = (fm[1] === '0' ? state.tables : state.views).find((x) => x.id === Number(fm[2]))
+      if (!n) return send(404, { ocs: { meta: { status: 'failure' }, data: { message: 'not found' } } }, corsProxy)
+      n.favorite = req.method === 'POST'
+      return send(200, { ocs: { meta: { status: 'ok' }, data: [] } }, corsProxy)
+    }
     const tm = p.match(/^\/ocs\/v2\.php\/apps\/tables\/api\/2\/tables\/(\d+)$/)
     if (req.method === 'PUT' && tm) {
       const t = state.tables.find((x) => x.id === Number(tm[1]))
@@ -233,6 +240,13 @@ export function handle(state, req, { cors = false, redirectUri = '' } = {}) {
     const t = state.tables.find((x) => x.id === Number(m[1]))
     if (!t) return send(404, { message: 'Table not found' }, corsV1)
     if (req.method === 'GET') return send(200, t, corsV1)
+    if (req.method === 'DELETE') {
+      state.tables = state.tables.filter((x) => x !== t)
+      state.columns = state.columns.filter((c) => c.tableId !== t.id)
+      state.rows = state.rows.filter((r) => r.tableId !== t.id)
+      state.views = state.views.filter((v) => v.tableId !== t.id)
+      return send(200, t, corsV1)
+    }
     if (req.method === 'PUT') {
       if (json.title !== undefined && json.title !== null) t.title = json.title
       if (json.emoji !== undefined && json.emoji !== null) t.emoji = json.emoji

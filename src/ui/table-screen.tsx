@@ -1,5 +1,6 @@
 import { canManage, canManageView, savedWidth, setColumnWidth, WIDTH_MAX, WIDTH_MIN } from '../lib/structure'
 import { ViewDialog, type ViewDialogMode } from './view-dialog'
+import { ExportDialog } from './export-dialog'
 import { usePrefs } from './prefs'
 import { errorText } from './table-dialogs'
 import { TableSettingsDialog } from './table-dialogs'
@@ -49,6 +50,7 @@ export function TableScreen({ acc, node, sync, online }: { acc: Account; node: N
   // table settings, or the dialog of one column (an id, or 'new')
   const [structure, setStructure] = useState<null | 'table' | { column: number | 'new' }>(null)
   const [viewDialog, setViewDialog] = useState<ViewDialogMode | null>(null)
+  const [exporting, setExporting] = useState(false)
   const [searchText, setSearchText] = useState('')
   const chunks = useRef(new Map<number, ViewRow[]>())
   const loading = useRef(new Set<number>())
@@ -350,6 +352,10 @@ export function TableScreen({ acc, node, sync, online }: { acc: Account; node: N
           title={node.offline ? '已設為離線可用（背景同步）' : '設為離線可用（背景同步）'} aria-pressed={node.offline}>
           <Icon name="pin" size={18} />
         </button>
+        <button class="btn icon-only" onClick={() => setExporting(true)} disabled={!result || result.total === 0}
+          title="匯出 CSV（離線也可使用）" aria-label="匯出 CSV">
+          <Icon name="download" size={18} />
+        </button>
         {canManage(node) && (
           <button class="btn icon-only" onClick={() => setStructure('table')} disabled={!online || sync?.unreachable}
             title={!online ? '離線時無法修改表格設定' : sync?.unreachable ? '無法連線到伺服器' : '表格設定'} aria-label="表格設定">
@@ -440,6 +446,7 @@ export function TableScreen({ acc, node, sync, online }: { acc: Account; node: N
             setViewDialog({ kind: 'new', table: node, prefill: fromQuery && query ? { filter: query.filter, sort: query.sort } : undefined })
           }} />
       )}
+      {exporting && result && <ExportDialog node={node} shown={result.count} total={result.total} onClose={() => setExporting(false)} />}
       {viewDialog && <ViewDialog key={viewDialog.kind} acc={acc} mode={viewDialog} onClose={() => setViewDialog(null)} />}
       {structure && typeof structure === 'object' && (structure.column === 'new' || editedColumn) && (
         <ColumnDialog key={String(structure.column)} acc={acc} node={node} column={structure.column === 'new' ? null : editedColumn!}

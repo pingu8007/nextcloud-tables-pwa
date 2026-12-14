@@ -2,8 +2,9 @@
 // row edits they need a connection and go to the server at once; the cache is updated
 // from the server's answer, then a sync brings the rest (views, row counts) up to date.
 //
-// Tables are archived, never deleted, from this app: deleting removes all rows, columns
-// and views on the server, and Tables has no trash to restore them from.
+// Deleting a table removes all its rows, columns and views on the server, and Tables has no
+// trash to restore them from: the UI offers it only after "允許刪除" is turned on in the
+// settings, with the table's name typed to confirm.
 import { tableToNode, viewToNode } from './api'
 import { clientFor } from './auth'
 import { emit } from './bus'
@@ -351,18 +352,51 @@ export async function updateView(acc: Account, view: NodeMeta, d: ViewDraft): Pr
   await afterViewChange(acc, view.key)
 }
 
+/** Forget everything cached for some nodes of an account (and their per-node settings). */
+async function dropNodes(acc: string, keys: string[], rowsOfTable?: number) {
+  await tx(['nodes', 'columns', 'members', 'meta', 'rows'], 'readwrite', async (t) => {
+    for (const key of keys) {
+      for (const s of ['nodes', 'columns', 'members']) t.objectStore(s).delete(key)
+      for (const k of [`freeze:${key}`, `q:${key}`, `entry:${key}`]) t.objectStore('meta').delete(k)
+    }
+    if (rowsOfTable !== undefined) {
+      const store = t.objectStore('rows')
+      const ks = await reqP(store.index('table').getAllKeys([acc, rowsOfTable]))
+      for (const k of ks) store.delete(k)
+    }
+  })
+}
+
+/** Delete a table with its rows, columns and views, on the server and on this device. */
+export async function deleteTable(acc: Account, table: NodeMeta): Promise<void> {
+  if (!canManage(table)) throw new Error('no manage permission')
+  await before(acc)
+  await clientFor(acc).deleteTable(table.tableId)
+  await withSyncLock(acc.id, true, async () => {
+    const keys = (await getNodes(acc.id)).filter((n) => n.tableId === table.tableId).map((n) => n.key)
+    await dropNodes(acc.id, keys, table.tableId)
+  })
+  emit({ type: 'nodes', acc: acc.id })
+  emit({ type: 'rows', acc: acc.id, tableId: table.tableId })
+}
+
 /** Delete a view on the server and everything cached for it; the table's rows are not touched. */
 export async function deleteView(acc: Account, view: NodeMeta): Promise<void> {
   if (!canManageView(view)) throw new Error('no manage permission')
   await before(acc)
   await clientFor(acc).deleteView(view.id)
   await withSyncLock(acc.id, true, async () => {
-    await tx(['nodes', 'columns', 'members', 'meta'], 'readwrite', (t) => {
-      for (const s of ['nodes', 'columns', 'members']) t.objectStore(s).delete(view.key)
-      for (const k of [`freeze:${view.key}`, `q:${view.key}`, `entry:${view.key}`]) t.objectStore('meta').delete(k)
-    })
+    await dropNodes(acc.id, [view.key])
     await gcTable(acc.id, view.tableId)
   })
   emit({ type: 'nodes', acc: acc.id })
   emit({ type: 'rows', acc: acc.id, tableId: view.tableId })
+}
+
+// ---- favorites (API v2 only; see ocsUsable) ----
+
+export async function setFavorite(acc: Account, node: NodeMeta, on: boolean): Promise<void> {
+  await before(acc)
+  await clientFor(acc).setFavorite(node.type === 'table' ? 0 : 1, node.id, on)
+  await storeNode(acc, { ...node, favorite: on })
 }

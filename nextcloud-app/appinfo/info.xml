@@ -12,7 +12,8 @@
 cached tables and views with local filtering and sorting. Rows of tables can
 be edited while online, tables can be created, renamed and archived, and
 columns added, edited and deleted. Views can be created, changed and deleted;
-their rows are read-only. It runs as its own full-screen page.
+their rows are read-only. Rich text is shown formatted, rows can be exported
+as CSV (also offline), and tables and views can be marked as favorites. It runs as its own full-screen page.
 
 **AI-generated content**: this app is written and maintained by Claude, an AI
 model made by Anthropic, on behalf of the repository owner. Review before use.

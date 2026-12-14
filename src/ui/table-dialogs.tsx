@@ -1,7 +1,9 @@
 // Dialogs for creating a table and changing its title, emoji and archive state.
 import { useState } from 'preact/hooks'
 import { NetworkError } from '../lib/api'
-import { createTable, ocsUsable, TABLE_TEMPLATES, updateTable, updateTableV2 } from '../lib/structure'
+import { createTable, deleteTable, ocsUsable, TABLE_TEMPLATES, updateTable, updateTableV2 } from '../lib/structure'
+import { usePrefs } from './prefs'
+import { openNode } from './store'
 import { describeError } from '../lib/sync'
 import type { Account, Column, NodeMeta } from '../lib/types'
 import { kindOf } from '../lib/values'
@@ -107,6 +109,8 @@ export function TableSettingsDialog({ acc, node, columns, onEditColumn, onNewVie
   const [error, setError] = useState<string | null>(null)
   const [confirmArchive, setConfirmArchive] = useState(false)
   const [description, setDescription] = useState(node.description ?? '')
+  const { allowDelete } = usePrefs()
+  const [deleteName, setDeleteName] = useState<string | null>(null)
   const v2 = ocsUsable(acc)
 
   const move = (i: number, dir: -1 | 1) => {
@@ -207,7 +211,28 @@ export function TableSettingsDialog({ acc, node, columns, onEditColumn, onNewVie
                 <button class="btn" onClick={() => setConfirmArchive(false)}>取消</button>
               </>
             : <button class="btn" disabled={busy} onClick={() => setConfirmArchive(true)}>封存表格</button>}
-        <p class="hint">本 app 不提供刪除表格；需要刪除時請使用 Nextcloud 網頁版。</p>
+      </section>
+      <section class="settings-section">
+        <h3>刪除表格</h3>
+        {!allowDelete ? <p class="hint">要刪除表格，請先在「設定」中開啟「允許刪除表格與視圖」；也可以改用封存。</p>
+          : deleteName === null
+            ? <button class="btn danger" disabled={busy} onClick={() => setDeleteName('')}>刪除表格…</button>
+            : <div class="notice warn" role="alert">
+                <p style={{ margin: '0 0 8px' }}>刪除後，表格「{node.title}」的所有資料、欄位與視圖都會從伺服器上移除，無法復原。若只是暫時不用，請改用封存。</p>
+                <label class="field" style={{ marginBottom: '8px' }}>
+                  <span>輸入表格名稱以確認</span>
+                  <input type="text" value={deleteName} onInput={(e) => setDeleteName(e.currentTarget.value)} autoComplete="off" />
+                </label>
+                <div style={{ display: 'flex', gap: '8px' }}>
+                  <button class="btn" onClick={() => setDeleteName(null)} disabled={busy}>取消</button>
+                  <button class="btn danger-fill" disabled={busy || deleteName.trim() !== node.title.trim()}
+                    onClick={async () => {
+                      setBusy(true); setError(null)
+                      try { await deleteTable(acc, node); openNode(null); onClose() }
+                      catch (e) { setError(errorText(e)); setBusy(false) }
+                    }}>{busy ? '刪除中…' : '永久刪除'}</button>
+                </div>
+              </div>}
       </section>
     </Modal>
   )

@@ -166,6 +166,9 @@ export class TablesClient {
   updateView(viewId: number, data: Record<string, unknown>) {
     return this.req<ApiView>(`${this.v1}/views/${viewId}`, { method: 'PUT', body: { data } })
   }
+  deleteTable(tableId: number) {
+    return this.req<ApiTable>(`${this.v1}/tables/${tableId}`, { method: 'DELETE' })
+  }
   deleteView(viewId: number) {
     return this.req<ApiView>(`${this.v1}/views/${viewId}`, { method: 'DELETE' })
   }
@@ -188,6 +191,11 @@ export class TablesClient {
     const r = await this.req<{ ocs: { data: ApiTable } }>(`/ocs/v2.php/apps/tables/api/2/tables/${tableId}?format=json`,
       { method: 'PUT', body }, { 'OCS-APIRequest': 'true' })
     return r.ocs.data
+  }
+  /** Favorites exist only in API v2 (OCS). nodeType: 0 table, 1 view. */
+  async setFavorite(nodeType: 0 | 1, nodeId: number, on: boolean) {
+    await this.req<unknown>(`/ocs/v2.php/apps/tables/api/2/favorites/${nodeType}/${nodeId}?format=json`,
+      { method: on ? 'POST' : 'DELETE' }, { 'OCS-APIRequest': 'true' })
   }
   /** v1 treats a missing `archived` as false, so every field is always sent. */
   updateTable(tableId: number, t: { title: string; emoji: string | null; archived: boolean }) {

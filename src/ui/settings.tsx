@@ -107,6 +107,13 @@ export function Settings({ accounts, onClose, onRelogin, updateReady, onUpdate }
       </label>
       <p class="hint" style={{ marginTop: '-8px' }}>忽略伺服器上設定的欄寬，在此裝置上一律依內容調整。只影響此裝置的顯示。</p>
 
+      <div class="section-title">刪除</div>
+      <label class="checkbox field-check">
+        <input type="checkbox" checked={prefs.allowDelete} onChange={(e) => savePrefs({ allowDelete: e.currentTarget.checked })} />
+        <span>允許刪除表格與視圖</span>
+      </label>
+      <p class="hint" style={{ marginTop: '-8px' }}>開啟後，「表格設定」與「視圖設定」中才會出現刪除按鈕（仍需管理權限與連線）。刪除會在伺服器上移除，無法復原；刪除表格會一併刪除其中所有資料與視圖。只影響這台裝置。</p>
+
       <div class="section-title">儲存空間</div>
       <p class="hint">
         {usage ? `已使用 ${fmtBytes(usage.usage)}／配額 ${fmtBytes(usage.quota)}` : '無法取得用量'}

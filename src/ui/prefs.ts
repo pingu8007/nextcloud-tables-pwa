@@ -9,8 +9,10 @@ export interface Prefs {
   dragResize: boolean
   /** ignore widths saved on the server and always fit columns to their content */
   forceAutoWidth: boolean
+  /** show "delete" for tables and views (manage permission needed as well) */
+  allowDelete: boolean
 }
-const DEFAULTS: Prefs = { dragResize: false, forceAutoWidth: false }
+const DEFAULTS: Prefs = { dragResize: false, forceAutoWidth: false, allowDelete: false }
 const KEY = 'prefs'
 
 export async function loadPrefs(): Promise<Prefs> {

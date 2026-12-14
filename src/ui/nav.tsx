@@ -16,6 +16,7 @@ function NodeItem({ n, active, child, onSelect }: { n: NodeMeta; active: boolean
       <span class="emoji">{n.emoji || <Icon name={n.type === 'table' ? 'table' : 'view'} size={18} />}</span>
       <span class="label">{n.title}</span>
       <span class="meta">
+        {n.favorite && <span class="fav"><Icon name="star" size={14} title="我的最愛" /></span>}
         {n.syncError && <Icon name="alert" size={14} title={n.syncError} />}
         {n.offline && <Icon name="pin" size={14} title="已設為離線可用" />}
         {n.rowsCount > 0 && <span>{n.rowsCount}</span>}

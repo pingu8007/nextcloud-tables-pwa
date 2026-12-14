@@ -14,6 +14,11 @@ A PWA client for [Nextcloud Tables][tables] that works offline for viewing
   refresh token) or app password
 - Tables and views: browse both; add, edit and delete rows in tables
   (needs a connection). Rows of views are read-only
+- Rich text cells shown formatted (Markdown) in the row dialog; the list
+  shows them as plain text
+- Description of a table or view behind an info button in the header
+- Favorites (star in the header; needs OCS, see below)
+- CSV export of the cached rows, also offline
 - Create, change and delete views: title, emoji, description, shown columns
   and their order, the view's read-only/mandatory flags per column, filter
   and sort; or save the current filter and sort of a table as a view
@@ -270,6 +275,8 @@ src/
     db.ts         IndexedDB: accounts / nodes / columns / rows / members / meta
     edit.ts       row create/update/delete, sent to the server at once; the cache is updated from the answer
     entry-memory.ts  remembered fields and values for "再做一筆"
+    markdown.ts   Markdown subset to a tree (rich text, descriptions); never HTML
+    csv.ts        CSV export of cached rows
     structure.ts  tables (create/rename/archive, no delete), columns, widths, order (v2),
                   views (create/update/delete; rows of views stay read-only); manage permission
     sync.ts       navigation list → paged download (500 rows/page); one sync per account (Web Locks)
@@ -331,6 +338,34 @@ the view is downloaded again. Deleting a view removes it and its shares on
 the server (the table's rows stay) and its cache and per-view settings on
 the device. The per-column flags apply in the Nextcloud web interface; rows
 of views stay read-only here (see below).
+
+**Rich text and descriptions.** Tables stores rich text and descriptions as
+the Markdown of the Nextcloud Text editor. `lib/markdown.ts` parses the
+subset that editor writes (headings, emphasis, strike, code, lists and task
+lists, quotes, rules, tables, links) into a tree that is rendered as
+elements, never as HTML, so stored content cannot run script. Links are kept
+only for http(s) and mailto; images become links and are not loaded (they
+could come from anywhere, and attachments need the session). The list shows
+rich text as plain text made with a few regular expressions, so long lists
+stay as fast as before. In the row dialog an editable rich-text field shows
+the formatted text with "編輯", which opens the Markdown source.
+
+**Favorites** exist only in API v2 (OCS): the star in the header can be
+toggled in the Nextcloud app build, and in the PWA when OCS is reachable
+cross-origin; otherwise a favorite still shows its star.
+
+**CSV export** is made in the query worker from the device's copy, so it works
+offline (as of the last sync): the rows shown now (after filter, sort and
+search) or all cached rows of the table or view, with the shown columns in
+their order. Numbers are written without prefix or suffix, choices by label,
+check as true/false, rich text as Markdown, links as their address. UTF-8
+with a byte order mark and CRLF line ends; text that starts with `=`, `+`,
+`-` or `@` gets a leading `'` so spreadsheets do not run it as a formula.
+
+**Deleting** tables and views is offered only after "允許刪除表格與視圖" is
+turned on in the settings (off by default, per device). Deleting a table
+removes its rows, columns and views on the server and on the device, and
+asks for the table's name to be typed.
 
 **Add another.** The option and the remembered values are stored per table or
 view in IndexedDB (meta store, `entry:<node key>`), so they survive a reload.
@@ -418,9 +453,10 @@ locally and work offline.
   interface.
 - Safari and Firefox do not support Periodic Background Sync; pinned items
   refresh when the app is opened.
-- Deleting tables is not offered (archive instead, or use the Nextcloud web
-  interface). Creating user/group or relation columns, import/export and
-  Contexts are not supported yet.
+- Deleting tables and views needs "允許刪除表格與視圖" in the settings.
+  Creating user/group or relation columns, import, sharing and Contexts are
+  not supported yet. Rich text is edited as Markdown source.
+- Favorites need OCS (Nextcloud app build, or CORS for OCS).
 
 ## Testing
 

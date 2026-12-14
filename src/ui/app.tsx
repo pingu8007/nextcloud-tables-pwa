@@ -3,10 +3,12 @@ import { completeOAuth } from '../lib/auth'
 import type { Account } from '../lib/types'
 import { AccountDialog } from './account-dialog'
 import { Icon } from './icons'
+import { Markdown } from './markdown'
 import { Modal } from './modal'
 import { Navigation } from './nav'
 import { readOnlyReasons } from './read-only'
-import { NewTableDialog } from './table-dialogs'
+import { ocsUsable, setFavorite } from '../lib/structure'
+import { errorText, NewTableDialog } from './table-dialogs'
 import { fullSync, startScheduler } from './scheduler'
 import { Settings } from './settings'
 import { useAccounts, useNodes, useOnline, useRoute, useSyncState } from './store'
@@ -51,6 +53,8 @@ export function App() {
   const [addAccount, setAddAccount] = useState<null | { server?: string; user?: string; mode?: 'oauth' | 'token' }>(null)
   const [settings, setSettings] = useState(false)
   const [roInfo, setRoInfo] = useState(false)
+  const [descInfo, setDescInfo] = useState(false)
+  const [favError, setFavError] = useState<string | null>(null)
   const [newTableFor, setNewTableFor] = useState<Account | null>(null)
   const [toast, setToast] = useState<string | null>(null)
   const [updateReady, setUpdateReady] = useState(false)
@@ -107,6 +111,26 @@ export function App() {
           : <div class="brand"><Icon name="table" size={24} /><span>Tables</span></div>}
         <div class="title">
           {node && !ncLocked && <span class="title-text">{`${node.emoji ?? ''} ${node.title}`}</span>}
+          {node && !ncLocked && (() => {
+            // favorites can only be changed through OCS (API v2)
+            const acc = accounts?.find((a) => a.id === node.acc)
+            const can = !!acc && ocsUsable(acc) && online && !sync[node.acc]?.unreachable
+            if (!can && !node.favorite) return null
+            const why = !acc || !ocsUsable(acc) ? '這台伺服器沒有開放跨來源使用 OCS，無法在這裡變更我的最愛'
+              : !online || sync[node.acc]?.unreachable ? '連線後才能變更我的最愛' : null
+            return (
+              <button class={`header-btn fav-btn${node.favorite ? ' on' : ''}`} disabled={!can} aria-pressed={node.favorite}
+                title={why ?? (node.favorite ? '從我的最愛移除' : '加入我的最愛')} aria-label={node.favorite ? '從我的最愛移除' : '加入我的最愛'}
+                onClick={() => setFavorite(acc!, node, !node.favorite).catch((e) => setFavError(errorText(e)))}>
+                <Icon name={node.favorite ? 'star' : 'star-outline'} size={20} />
+              </button>
+            )
+          })()}
+          {node && !ncLocked && node.description?.trim() && (
+            <button class="header-btn info-btn" onClick={() => setDescInfo(true)} aria-haspopup="dialog" title="說明" aria-label="說明">
+              <Icon name="info" size={20} />
+            </button>
+          )}
           {roReasons.length > 0 && (
             <button class="ro-badge" onClick={() => setRoInfo(true)} aria-haspopup="dialog" title="為什麼只能檢視？">
               <Icon name="lock" size={14} />唯讀
@@ -151,6 +175,18 @@ export function App() {
       {newTableFor && (
         <NewTableDialog acc={newTableFor} onClose={() => setNewTableFor(null)}
           onCreated={(key) => { setNewTableFor(null); select(key) }} />
+      )}
+      {favError && (
+        <Modal title="無法變更我的最愛" onClose={() => setFavError(null)}
+          footer={<button class="btn primary" onClick={() => setFavError(null)}>知道了</button>}>
+          <p>{favError}</p>
+        </Modal>
+      )}
+      {descInfo && node?.description?.trim() && (
+        <Modal title={`${node.emoji ?? ''} ${node.title}`.trim()} onClose={() => setDescInfo(false)}
+          footer={<button class="btn primary" onClick={() => setDescInfo(false)}>關閉</button>}>
+          <Markdown source={node.description} />
+        </Modal>
       )}
       {roInfo && roReasons.length > 0 && (
         <Modal title="只能檢視" onClose={() => setRoInfo(false)}

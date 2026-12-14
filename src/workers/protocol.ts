@@ -7,6 +7,8 @@ export type WorkerRequest =
   | { type: 'reload'; reqId: number }
   | { type: 'query'; reqId: number; query: LocalQuery }
   | { type: 'range'; reqId: number; key: string; start: number; end: number }
+  // CSV of the rows shown now (after filter, sort, search), or of all cached rows
+  | { type: 'export'; reqId: number; key: string; all: boolean }
   | { type: 'close'; reqId: number }
 
 export type WorkerResponse =
@@ -17,4 +19,5 @@ export type WorkerResponse =
     widths: Record<number, number>
   }
   | { type: 'range'; reqId: number; key: string; start: number; rows: ViewRow[] }
+  | { type: 'export'; reqId: number; csv: string; count: number }
   | { type: 'error'; reqId: number; message: string }

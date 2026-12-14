@@ -3,6 +3,7 @@
 // Every request gets exactly one reply, so no caller waits forever.
 import { getColumns, getMembership, getNode, getTableRows, nodeKey, reqP, rowKey, tx } from '../lib/db'
 import { canvasMeasure, fitColumnWidths } from '../lib/col-width'
+import { toCsv } from '../lib/csv'
 import { columnMap, matchFilter, matchSearch, sorter, type QueryContext } from '../lib/query'
 import type { Column, LocalQuery, NodeMeta, StoredRow, ViewRow } from '../lib/types'
 import type { WorkerRequest, WorkerResponse } from './protocol'
@@ -124,6 +125,13 @@ self.addEventListener('message', async (ev: MessageEvent<WorkerRequest>) => {
         const rows: ViewRow[] = []
         for (let i = Math.max(0, m.start); i < end; i++) rows.push(state.rows[state.order[i]])
         post({ type: 'range', reqId: m.reqId, key: m.key, start: m.start, rows })
+        break
+      }
+      case 'export': {
+        if (!state || state.node.key !== m.key) return fail('not ready')
+        const s = state
+        const rows = m.all ? s.rows : Array.from(s.order, (i) => s.rows[i])
+        post({ type: 'export', reqId: m.reqId, csv: toCsv(s.columns, rows), count: rows.length })
         break
       }
       case 'close':

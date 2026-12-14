@@ -100,11 +100,14 @@ export function safeHref(url: string): string | null {
 }
 
 /** Strip markdown/HTML from rich text for compact display (never rendered as HTML). */
+/** Rich text (Markdown) as one line of plain text, for the list, search and widths. Kept cheap: regular expressions only. */
 export function plainText(s: string): string {
   return s
     .replace(/<[^>]*>/g, ' ')
-    .replace(/[#*_`>~]+/g, '')
-    .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/^\s*(?:[-*+]|\d{1,9}[.)])\s+(?:\[[ xX]\]\s+)?/gm, '') // list and task markers
+    .replace(/^\s*(?:#{1,6}|>)\s*/gm, '') // headings, quotes
+    .replace(/!?\[([^\]]*)\]\((?:[^()\s]|\([^()]*\))*(?:\s+"[^"]*")?\)/g, '$1') // links and images, also with (…) in the address
+    .replace(/[*_`~]+/g, '')
     .replace(/\s+/g, ' ')
     .trim()
 }

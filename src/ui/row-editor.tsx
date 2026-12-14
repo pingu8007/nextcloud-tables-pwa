@@ -5,8 +5,9 @@ import { EMPTY_MEMORY, loadEntryMemory, saveEntryMemory, type EntryMemory } from
 import { describeError } from '../lib/sync'
 import type { Account, CellValue, Column, NodeMeta, ViewRow } from '../lib/types'
 import {
-  checkValue, defaultValue, display, kindOf, normalizeLocal, sameValue, validate,
+  checkValue, defaultValue, display, isEmpty, kindOf, normalizeLocal, sameValue, validate,
 } from '../lib/values'
+import { Markdown } from './markdown'
 import { Modal } from './modal'
 import { readOnlyReasons } from './read-only'
 
@@ -19,11 +20,28 @@ function Field({ c, value, readonly, error, onChange, remember }: {
 }) {
   const k = kindOf(c)
   const id = `f${c.id}`
+  // rich text: formatted unless being edited (an empty field opens for editing)
+  const [richEditing, setRichEditing] = useState(() => !value)
   let input
-  if (readonly) {
+  if (k === 'text-rich' && (readonly || (!richEditing && !isEmpty(value)))) {
+    input = (
+      <div class="rich-view">
+        {value ? <Markdown source={String(value)} /> : <span class="hint">—</span>}
+        {!readonly && <button type="button" class="btn rich-toggle" onClick={() => setRichEditing(true)}>編輯</button>}
+      </div>
+    )
+  } else if (k === 'text-rich') {
+    input = (
+      <div class="rich-edit">
+        <textarea id={id} value={String(value ?? '')} rows={6} onInput={(e) => onChange(e.currentTarget.value)} />
+        <div class="hint">以 Markdown 格式編輯，例如 **粗體**、- 清單、[連結](https://…)。
+          <button type="button" class="btn rich-toggle" onClick={() => setRichEditing(false)}>預覽</button></div>
+      </div>
+    )
+  } else if (readonly) {
     input = <div class="hint" style={{ minHeight: '36px', display: 'flex', alignItems: 'center' }}>{display(c, value) || '—'}</div>
   } else switch (k) {
-    case 'text-long': case 'text-rich':
+    case 'text-long':
       input = <textarea id={id} value={String(value ?? '')} onInput={(e) => onChange(e.currentTarget.value)} />
       break
     case 'text-link':

@@ -11,6 +11,7 @@ import { Modal } from './modal'
 import { FilterEditor, SortEditor } from './query-dialog'
 import { openNode } from './store'
 import { EmojiField, errorText } from './table-dialogs'
+import { usePrefs } from './prefs'
 
 export type ViewDialogMode =
   | { kind: 'new'; table: NodeMeta; prefill?: { filter: FilterRule[][]; sort: SortRule[] } }
@@ -52,6 +53,7 @@ export function ViewDialog({ acc, mode: initialMode, onClose }: { acc: Account; 
   const [error, setError] = useState<string | null>(null)
   const [confirmDelete, setConfirmDelete] = useState(false)
   const tableId = mode.kind === 'new' ? mode.table.tableId : mode.view.tableId
+  const { allowDelete } = usePrefs()
 
   useEffect(() => {
     availableColumns(acc, tableId, mode.kind === 'edit' ? mode.view.key : undefined).then((c) => {
@@ -113,7 +115,7 @@ export function ViewDialog({ acc, mode: initialMode, onClose }: { acc: Account; 
             <button class="btn danger-fill" onClick={remove} disabled={busy}>{busy ? '刪除中…' : '刪除視圖'}</button>
           </>
         : <>
-            {mode.kind === 'edit' && <button class="btn danger" onClick={() => setConfirmDelete(true)} disabled={busy}>刪除視圖</button>}
+            {mode.kind === 'edit' && allowDelete && <button class="btn danger" onClick={() => setConfirmDelete(true)} disabled={busy}>刪除視圖</button>}
             <span class="spacer" />
             <button class="btn" onClick={onClose}>取消</button>
             <button class="btn primary" onClick={save} disabled={busy || !d}>{busy ? '儲存中…' : mode.kind === 'new' ? '建立' : '儲存'}</button>
