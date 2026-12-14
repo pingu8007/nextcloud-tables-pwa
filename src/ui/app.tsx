@@ -72,8 +72,7 @@ export function App() {
   }, [moreOpen])
   const [addAccount, setAddAccount] = useState<null | { server?: string; user?: string; mode?: 'oauth' | 'token' }>(null)
   const [settings, setSettings] = useState(false)
-  const [roInfo, setRoInfo] = useState(false)
-  const [descInfo, setDescInfo] = useState(false)
+  const [nodeInfo, setNodeInfo] = useState(false)
   const [favError, setFavError] = useState<string | null>(null)
   const [newTableFor, setNewTableFor] = useState<Account | null>(null)
   const [toast, setToast] = useState<string | null>(null)
@@ -119,12 +118,12 @@ export function App() {
   const roReasons = node && !ncLocked ? readOnlyReasons(node, online, sync[node.acc]?.unreachable) : []
 
   const shownActions = node && !ncLocked ? actions : null
+  const hasDesc = !!(node && !ncLocked && node.description?.trim())
   // favorites can only be changed through OCS (API v2)
   const favButton = (() => {
     if (!node || ncLocked) return null
     const a = accounts?.find((x) => x.id === node.acc)
     const can = !!a && ocsUsable(a) && online && !sync[node.acc]?.unreachable
-    if (!can && !node.favorite) return null
     const why = !a || !ocsUsable(a) ? '這台伺服器沒有開放跨來源使用 OCS，無法在這裡變更我的最愛'
       : !online || sync[node.acc]?.unreachable ? '連線後才能變更我的最愛' : null
     return (
@@ -142,7 +141,7 @@ export function App() {
     const narrow = typeof matchMedia === 'function' && matchMedia('(max-width: 1024px)').matches
     let free = headerW - 8 - TITLE_MIN - (narrow ? BTN : 0) - BTN /* sync */ - (online ? 0 : BTN)
     if (node && !ncLocked) {
-      free -= SMALL * ((favButton ? 1 : 0) + (node.description?.trim() ? 1 : 0) + (roReasons.length ? 1 : 0))
+      free -= SMALL + (hasDesc && roReasons.length ? SMALL + 4 : hasDesc || roReasons.length ? SMALL : 0)
     }
     const n = shownActions?.optional.length ?? 0
     if (shownActions) free -= BTN // add
@@ -166,14 +165,11 @@ export function App() {
         <div class="title">
           {favButton}
           {node && !ncLocked && <span class="title-text">{`${node.emoji ?? ''} ${node.title}`}</span>}
-          {node && !ncLocked && node.description?.trim() && (
-            <button class="header-btn small" onClick={() => setDescInfo(true)} aria-haspopup="dialog" title="說明" aria-label="說明">
-              <Icon name="info" size={20} />
-            </button>
-          )}
-          {roReasons.length > 0 && (
-            <button class="header-btn small" onClick={() => setRoInfo(true)} aria-haspopup="dialog" title="唯讀（點擊查看原因）" aria-label="唯讀，查看原因">
-              <Icon name="lock" size={20} />
+          {(hasDesc || roReasons.length > 0) && (
+            <button class="info-pill" onClick={() => setNodeInfo(true)} aria-haspopup="dialog"
+              title={roReasons.length ? '資訊（唯讀，點擊查看原因）' : '資訊'} aria-label={roReasons.length ? '資訊，唯讀' : '資訊'}>
+              {hasDesc && <Icon name="info" size={18} />}
+              {roReasons.length > 0 && <Icon name="lock" size={18} />}
             </button>
           )}
         </div>
@@ -240,16 +236,16 @@ export function App() {
           <p>{favError}</p>
         </Modal>
       )}
-      {descInfo && node?.description?.trim() && (
-        <Modal title={`${node.emoji ?? ''} ${node.title}`.trim()} onClose={() => setDescInfo(false)}
-          footer={<button class="btn primary" onClick={() => setDescInfo(false)}>關閉</button>}>
-          <Markdown source={node.description} />
-        </Modal>
-      )}
-      {roInfo && roReasons.length > 0 && (
-        <Modal title="只能檢視" onClose={() => setRoInfo(false)}
-          footer={<button class="btn primary" onClick={() => setRoInfo(false)}>知道了</button>}>
-          {roReasons.map((r) => <p key={r}>{r}</p>)}
+      {nodeInfo && node && (hasDesc || roReasons.length > 0) && (
+        <Modal title={`${node.emoji ?? ''} ${node.title}`.trim()} onClose={() => setNodeInfo(false)}
+          footer={<button class="btn primary" onClick={() => setNodeInfo(false)}>關閉</button>}>
+          {/* one section per kind of information; empty ones are left out */}
+          <div class="info-sections">
+            {hasDesc && <section><h3>說明</h3><Markdown source={node.description!} /></section>}
+            {roReasons.length > 0 && (
+              <section><h3><Icon name="lock" size={16} /> 只能檢視</h3>{roReasons.map((r) => <p key={r}>{r}</p>)}</section>
+            )}
+          </div>
         </Modal>
       )}
       {settings && accounts && (

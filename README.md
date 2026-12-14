@@ -16,8 +16,10 @@ A PWA client for [Nextcloud Tables][tables] that works offline for viewing
   (needs a connection). Rows of views are read-only
 - Rich text cells shown formatted (Markdown) in the row dialog; the list
   shows them as plain text
-- Description of a table or view behind an info button in the header
-- Favorites (star in the header; needs OCS, see below)
+- An info capsule in the header (shown when there is something to show) opens
+  the description of the table or view and why it is read-only, if it is
+- Favorites (star in the header, always shown; changing it needs OCS, see
+  below)
 - CSV export of the cached rows, also offline
 - Create, change and delete views: title, emoji, description, shown columns
   and their order, the view's read-only/mandatory flags per column, filter

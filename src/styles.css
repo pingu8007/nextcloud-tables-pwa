@@ -100,6 +100,16 @@ a { color: var(--color-primary); }
 #header .header-btn.pressed { background: rgba(255, 255, 255, .28); }
 #header .title { gap: 2px; }
 #header .title .fav-btn.on { color: #ffcc00; }
+/* description / read-only markers in one capsule */
+#header .info-pill {
+  flex: none; display: inline-flex; align-items: center; gap: 4px; height: 30px; padding: 0 10px; margin-left: 4px;
+  border: 1px solid rgba(255, 255, 255, .55); border-radius: 15px; background: rgba(255, 255, 255, .12);
+  color: inherit; cursor: pointer;
+}
+#header .info-pill:hover, #header .info-pill:focus-visible { background: rgba(255, 255, 255, .26); outline: none; }
+.info-sections > section + section { border-top: 1px solid var(--color-border); margin-top: 14px; padding-top: 14px; }
+.info-sections h3 { display: flex; align-items: center; gap: 6px; margin: 0 0 8px; font-size: 15px; font-weight: 600; color: var(--color-text-maxcontrast); }
+.info-sections p { margin: 0 0 6px; }
 #header .title .fav-btn:disabled { opacity: 1; cursor: default; }
 #header .title .fav-btn:disabled:not(.on) { opacity: .5; }
 /* "more" menu for header buttons that do not fit */
