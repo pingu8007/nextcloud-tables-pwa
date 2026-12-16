@@ -1,7 +1,7 @@
 // Share settings of a table or view: who it is shared with and what they may do.
 // Changes go to the server at once (needs the manage permission and a connection).
 import { useEffect, useRef, useState } from 'preact/hooks'
-import type { SharePermission } from '../lib/api'
+import { NetworkError, type SharePermission } from '../lib/api'
 import { addShare, DEFAULT_PERMISSIONS, listShares, removeShare, searchSharees, setSharePermission, type Share } from '../lib/shares'
 import { ocsUsable } from '../lib/structure'
 import { describeError } from '../lib/sync'
@@ -89,7 +89,10 @@ export function ShareDialog({ acc, node, online, onClose }: { acc: Account; node
 
 /** Pick a user or group: from the OCS autocomplete where it is reachable, else by typed id. */
 function AddShare({ acc, disabled, onAdd }: { acc: Account; disabled: boolean; onAdd: (receiver: string, type: 'user' | 'group') => void }) {
-  const search = ocsUsable(acc)
+  // the Tables part of OCS can be open cross-origin while the autocomplete (core) is not:
+  // if a search cannot get an answer at all, fall back to typing the id
+  const [searchBlocked, setSearchBlocked] = useState(false)
+  const search = ocsUsable(acc) && !searchBlocked
   const [text, setText] = useState('')
   const [type, setType] = useState<'user' | 'group'>('user')
   const [hits, setHits] = useState<{ id: string; label: string; type: 'user' | 'group' }[]>([])
@@ -100,7 +103,11 @@ function AddShare({ acc, disabled, onAdd }: { acc: Account; disabled: boolean; o
     const n = ++seq.current
     const t = setTimeout(() => searchSharees(acc, text.trim()).then(
       (h) => { if (n === seq.current) { setHits(h); setSearchError('') } },
-      (e) => { if (n === seq.current) setSearchError(describeError(e)) }), 250)
+      (e) => {
+        if (n !== seq.current) return
+        if (e instanceof NetworkError && acc.authType !== 'session') setSearchBlocked(true)
+        else setSearchError(describeError(e))
+      }), 250)
     return () => clearTimeout(t)
   }, [text])
   const pick = (id: string, t: 'user' | 'group') => { onAdd(id, t); setText(''); setHits([]) }
@@ -122,7 +129,7 @@ function AddShare({ acc, disabled, onAdd }: { acc: Account; disabled: boolean; o
           {!search && <button class="btn" disabled={disabled || !text.trim()} onClick={() => pick(text.trim(), type)}>加入</button>}
         </div>
       </label>
-      {!search && <p class="hint">這台伺服器沒有開放跨來源使用 OCS，無法搜尋使用者，請輸入確切的 ID。</p>}
+      {!search && <p class="hint">這台伺服器沒有開放跨來源搜尋使用者，請輸入確切的 ID。</p>}
       {searchError && <p class="notice error">搜尋失敗：{searchError}</p>}
       {hits.length > 0 && (
         <ul class="sharee-hits" role="listbox">

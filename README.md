@@ -13,13 +13,15 @@ A PWA client for [Nextcloud Tables][tables] that works offline for viewing
 - Several servers and accounts at once: OAuth 2.0 (authorization code +
   refresh token) or app password
 - Tables and views: browse both; add, edit and delete rows in tables
-  (needs a connection). Rows of views are read-only
+  (needs a connection). Rows of views are read-only (see
+  [Not planned](#not-planned))
 - Rich text cells shown formatted (Markdown) in the row dialog; the list
   shows them as plain text
 - Optional, turned on in the settings (off by default): card layout,
   columns hidden on this device, statistics
 - Card layout for phones: each row as a card with its title (first column)
-  and the fields that have a value. Narrow screens (up to 640 px) open in it;
+  and the fields that have a value. Once turned on, narrow screens (up to
+  640 px) open in it;
   the toolbar switches between cards and the grid, remembered per table or
   view on the device. Cards are virtualized like the grid
 - Columns hidden on this device only, per table or view (toolbar 欄位); the
@@ -35,7 +37,8 @@ A PWA client for [Nextcloud Tables][tables] that works offline for viewing
   those who can manage it, who it is shared with
 - Share settings (manage permission and a connection): add users and groups,
   change their permissions, remove shares. Finding users and groups needs
-  OCS (Nextcloud app build, or CORS for OCS); otherwise type the exact id
+  OCS (Nextcloud app build, or CORS for the autocomplete, see Server
+  requirements); otherwise type the exact id
 - Favorites (star in the header, always shown; changing it needs OCS, see
   below)
 - CSV export of the cached rows, also offline
@@ -47,17 +50,20 @@ A PWA client for [Nextcloud Tables][tables] that works offline for viewing
   get their last value filled into the next row. Kept per table or view on
   the device; turning it off forgets the values
 - Create tables (blank or from a Tables template), rename them, change
-  their emoji, archive and unarchive them; add, edit and delete columns
+  their emoji, archive and unarchive them, and delete them once deleting is
+  allowed in the settings; add, edit and delete columns
   (text, link, number, stars, progress, single/multi choice, check, date,
   time, date and time). Needs a connection
 - Offline viewing; filtering (AND/OR groups, magic values such as `@me` and
   `@datetime-date-today`), multi-column sorting and search keep working
   offline
-- Background refresh: Periodic Background Sync refreshes pinned tables and
-  views
+- Pinned (offline) tables and views are refreshed with every sync, not
+  only when opened, and in the background through Periodic Background Sync
+  where the browser supports it; any table or view opened once stays
+  readable offline (see [When it syncs](#when-it-syncs))
 - Small footprint for low-end phones: IndexedDB storage, filtering and
   sorting in a Web Worker, virtual scrolling (about 30 rows in the DOM), about
-  30 KB gzipped of JavaScript
+  60 KB gzipped of JavaScript (app and query worker)
 - Adjustable frozen columns (none by default; kept per table or view),
   limited to a share of the screen width
 - Column widths fit their content: measured in the query worker from up to
@@ -231,6 +237,8 @@ This section applies to the standalone PWA (another origin than Nextcloud).
 | App password login, reading and writing tables and views (Tables API v1) | ✅ | — |
 | OAuth 2.0 login (token endpoint) | ❌ | ✅ |
 | Listing views shared directly with the user (Tables API v2 / OCS) | ❌ | ✅ (optional) |
+| Favorites, table descriptions, column order (Tables API v2 / OCS) | ❌ | ✅ (optional) |
+| Searching users and groups to share with (OCS autocomplete) | ❌ | ✅ (optional; otherwise type the id) |
 
 These behaviours were checked against the `nextcloud/server` and
 `nextcloud/tables` sources:
@@ -270,7 +278,7 @@ ownership may be wrong until the two match.
 
 ### Traefik (Docker labels)
 
-Add CORS on two paths only. Replace `<NC_HOST>`, `<APP_ORIGIN>` and the
+Add CORS on these paths only (the last two are optional). Replace `<NC_HOST>`, `<APP_ORIGIN>` and the
 service name; reuse the entry point and TLS settings of your existing
 Nextcloud router.
 
@@ -281,7 +289,7 @@ labels:
   - traefik.http.middlewares.nct-cors.headers.accesscontrolallowheaders=Authorization,Content-Type,Accept,OCS-APIRequest
   - traefik.http.middlewares.nct-cors.headers.accesscontrolmaxage=86400
   - traefik.http.middlewares.nct-cors.headers.addvaryheader=true
-  - traefik.http.routers.nextcloud-cors.rule=Host(`<NC_HOST>`) && (Path(`/index.php/apps/oauth2/api/v1/token`) || PathPrefix(`/ocs/v2.php/apps/tables/api/2/`))
+  - traefik.http.routers.nextcloud-cors.rule=Host(`<NC_HOST>`) && (Path(`/index.php/apps/oauth2/api/v1/token`) || PathPrefix(`/ocs/v2.php/apps/tables/api/2/`) || Path(`/ocs/v2.php/core/autocomplete/get`))
   - traefik.http.routers.nextcloud-cors.priority=1000
   - traefik.http.routers.nextcloud-cors.middlewares=nct-cors
   - traefik.http.routers.nextcloud-cors.service=<nextcloud service>
@@ -304,8 +312,9 @@ location = /index.php/apps/oauth2/api/v1/token {
 }
 ```
 
-Do the same for `/ocs/v2.php/apps/tables/api/2/`, adding `Authorization,
-OCS-APIRequest` to the allowed headers.
+Do the same for `/ocs/v2.php/apps/tables/api/2/` and
+`/ocs/v2.php/core/autocomplete/get`, adding `Authorization, OCS-APIRequest`
+to the allowed headers and the methods they use.
 
 ## Architecture
 
@@ -319,12 +328,14 @@ src/
     entry-memory.ts  remembered fields and values for "再做一筆"
     markdown.ts   Markdown subset to a tree (rich text, descriptions); never HTML
     csv.ts        CSV export of cached rows
-    structure.ts  tables (create/rename/archive, no delete), columns, widths, order (v2),
+    structure.ts  tables (create/rename/archive/delete), columns, widths, order (v2),
                   views (create/update/delete; rows of views stay read-only); manage permission
     sync.ts       navigation list → paged download (500 rows/page); one sync per account (Web Locks)
     query.ts      offline filter/sort engine, following the Tables web frontend and ColumnsHelper.php
     values.ts     display, comparison, serialization and validation per column type
     col-width.ts  column widths fitted to content (canvas text measurement in the worker)
+    shares.ts     share list and settings (v1), user/group search (OCS autocomplete)
+    stats.ts      per-column statistics of the shown rows (run in the worker)
   workers/query.worker.ts   holds only the open table; the UI fetches 100-row chunks on demand
   sw.ts         app-shell precache, Periodic Sync
   nextcloud.ts  Nextcloud app build: paths from the page, logged-in user check
@@ -348,17 +359,13 @@ merges them into the row: concurrent changes to other columns are kept, and
 for the same column the last write wins. If the request fails, the dialog
 stays open with the input intact.
 
-**Read-only.** Views are always read-only. A row added or changed in a view
-can fall outside the view's filter: the server accepts it, but it leaves the
-view, and a user who can only see the view cannot open, change or delete it
-again (checked against Tables 2.5.0). The Tables web interface checks
-membership after an edit with an internal endpoint that has no CORS; instead
-of reproducing that, edits are left to tables. A table is also read-only
+**Read-only.** Rows of views are always read-only; editing them is not
+planned (see [Not planned](#not-planned)). A table is also read-only
 without any edit permission, and everything is read-only offline. The browser
 can report a connection while the server is unreachable (Wi-Fi without
 internet, a VPN down, the server down), so an account whose last sync could
 not reach its server is also read-only until a sync succeeds. The header
-then shows a 唯讀 badge; tapping it explains why.
+then shows a lock in the info capsule; tapping it explains why.
 
 **Views.** Views are created, changed and deleted with API v1 (CORS-enabled).
 Creating needs the manage permission on the table, changing or deleting it
@@ -379,7 +386,7 @@ name); after saving, the view shows what the server selects. After a change
 the view is downloaded again. Deleting a view removes it and its shares on
 the server (the table's rows stay) and its cache and per-view settings on
 the device. The per-column flags apply in the Nextcloud web interface; rows
-of views stay read-only here (see below).
+of views stay read-only here.
 
 **Rich text and descriptions.** Tables stores rich text and descriptions as
 the Markdown of the Nextcloud Text editor. `lib/markdown.ts` parses the
@@ -421,8 +428,8 @@ the manage permission (owner, or shared with manage). v1 treats a missing
 `archived` field as false, so the client always sends title, emoji and the
 current archive state together; otherwise renaming an archived table would
 unarchive it. Archiving is a property of the table and applies to everyone
-who can see it. Tables are never deleted from this app: deleting removes all
-rows, columns and views, and Tables has no trash.
+who can see it. Tables has no trash, so deleting is off until allowed in the
+settings (see Deleting).
 
 Columns are created with the formats of the Tables web interface (options as
 JSON, a single-choice default as an id string, multi-choice as a JSON list,
@@ -471,14 +478,23 @@ re-evaluated locally, so differences between the local and the server's SQL
 semantics cannot hide rows. Your own filters and sorting run entirely
 locally and work offline.
 
-**When it syncs.**
+### When it syncs
+
+Each sync refreshes the navigation, every pinned table and view, and the one
+that is open. A table or view that is not pinned is refreshed only while
+open, but its rows stay on the device after it is closed, so it can still be
+read offline as of its last sync.
+
 - In the foreground: on start, when the connection comes back, when the app
-  returns to the foreground (after 5 minutes), and every 5 minutes while open.
-  Opening a table or pressing the sync button in the header waits for a sync already running
-  instead of being skipped.
+  returns to the foreground (after 5 minutes), and every 5 minutes while
+  open. Opening a table or pressing the sync button in the header waits for
+  a sync already running instead of being skipped. Pinning an item downloads
+  it at once.
 - In the background: Periodic Sync refreshes pinned items on the browser's
-  schedule (Chromium, only for an installed app)
-- With Data Saver on, there are no background downloads
+  schedule (Chromium, only for an installed app).
+- With Data Saver on, pinned items are not downloaded; only the open one is.
+- Unpinning keeps the cached rows. "清除未設離線的快取" in the settings
+  deletes the cache of everything not pinned.
 
 ## Known limitations
 
@@ -491,13 +507,12 @@ locally and work offline.
   does not share storage with the app. Use an app password on iOS, or log in
   with OAuth in Safari before adding the app to the home screen.
 - Editing needs a connection; offline, rows open read-only.
-- Views are read-only; edit rows in the table, or in the Nextcloud web
-  interface.
 - Safari and Firefox do not support Periodic Background Sync; pinned items
   refresh when the app is opened.
-- Deleting tables and views needs "允許刪除表格與視圖" in the settings.
-  Creating user/group or relation columns, import, link shares and Contexts
-  are not supported yet. Rich text is edited as Markdown source.
+- Not supported yet: creating user/group or relation columns, link shares,
+  shares with Teams (circles), how a share shows in the receiver's
+  navigation, transferring ownership, and Contexts. Rich text is edited as
+  Markdown source.
 - Favorites need OCS (Nextcloud app build, or CORS for OCS).
 
 ### Not planned
@@ -509,6 +524,15 @@ Features of Tables that this client does not intend to support:
   device and its rows created in batches; that is not planned either.
 - Exporting and importing a table's structure (scheme), including creating a
   table from a scheme and previewing scheme changes.
+- Editing rows of views. A row added or changed through a view can fall
+  outside the view's filter: the server accepts it, but the row leaves the
+  view, and a user who can see only the view cannot open, change or delete
+  it again (checked against Tables 2.5.0). A view may also leave out columns
+  that are mandatory in the table, and its own read-only and mandatory flags
+  add rules a user cannot see from the view. The Tables web interface checks
+  after an edit whether the row is still in the view, with an internal
+  endpoint that has no CORS. Rather than reproduce that, rows are edited in
+  the table, here or in the Nextcloud web interface.
 
 ## Testing
 
