@@ -500,6 +500,16 @@ locally and work offline.
   are not supported yet. Rich text is edited as Markdown source.
 - Favorites need OCS (Nextcloud app build, or CORS for OCS).
 
+### Not planned
+
+Features of Tables that this client does not intend to support:
+
+- Import through the Tables import API (it imports a file already stored in
+  Nextcloud Files). If import is added, the file would rather be read on the
+  device and its rows created in batches; that is not planned either.
+- Exporting and importing a table's structure (scheme), including creating a
+  table from a scheme and previewing scheme changes.
+
 ## Testing
 
 ```sh
