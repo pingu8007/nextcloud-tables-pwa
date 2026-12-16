@@ -506,7 +506,6 @@ read offline as of its last sync.
 - On iOS, an app added to the home screen finishes OAuth in Safari, which
   does not share storage with the app. Use an app password on iOS, or log in
   with OAuth in Safari before adding the app to the home screen.
-- Editing needs a connection; offline, rows open read-only.
 - Safari and Firefox do not support Periodic Background Sync; pinned items
   refresh when the app is opened.
 - Not supported yet: creating user/group or relation columns, link shares,
@@ -517,8 +516,13 @@ read offline as of its last sync.
 
 ### Not planned
 
-Features of Tables that this client does not intend to support:
+What this client does not intend to support:
 
+- Editing offline. Rows open read-only without a connection. Queued edits
+  would have to be reconciled with changes made on the server in the
+  meantime, and could fail long after the user left the dialog (a column
+  deleted, a permission removed, a value no longer valid). Edits are sent at
+  once instead, and a failed one leaves the dialog open with the input.
 - Import through the Tables import API (it imports a file already stored in
   Nextcloud Files). If import is added, the file would rather be read on the
   device and its rows created in batches; that is not planned either.
