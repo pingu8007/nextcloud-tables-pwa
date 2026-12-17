@@ -79,15 +79,36 @@ export function checkValue(v: CellValue): boolean {
 }
 
 /** Text links may be stored as JSON {title, value, providerId}. */
-export function linkParts(v: CellValue): { title: string; url: string } {
-  if (typeof v !== 'string' || !v) return { title: '', url: '' }
+/**
+ * A link cell. Tables stores it as JSON {"title","value","providerId"}; providerId is the
+ * link picker that made it (url, files, contacts). Old rows may hold a bare URL.
+ */
+export function linkParts(v: CellValue): { title: string; url: string; providerId: string } {
+  if (typeof v !== 'string' || !v) return { title: '', url: '', providerId: 'url' }
   if (v.startsWith('{')) {
     try {
-      const o = JSON.parse(v) as { title?: string; value?: string }
-      return { title: o.title || o.value || '', url: o.value || '' }
+      const o = JSON.parse(v) as { title?: string; value?: string; providerId?: string }
+      return { title: o.title || o.value || '', url: o.value || '', providerId: o.providerId || 'url' }
     } catch { /* plain string */ }
   }
-  return { title: v, url: v }
+  return { title: v, url: v, providerId: 'url' }
+}
+
+/**
+ * The stored form of a link: always JSON. A bare URL would be run through the server's old
+ * URL regex, which cuts top-level domains longer than three letters (".museum" → ".mus").
+ * Without a title the URL is the title, as the server does for a bare URL.
+ */
+export function makeLink(url: string, title = '', providerId = 'url'): string | null {
+  const u = url.trim()
+  if (!u) return null
+  return JSON.stringify({ title: title.trim() || u, value: u, providerId })
+}
+
+/** The link providers a column allows (empty pattern: the server checks none). */
+export function linkProviders(c: Column): string[] | null {
+  const p = (c.textAllowedPattern ?? '').trim()
+  return p ? p.split(',').map((x) => x.trim()).filter(Boolean) : null
 }
 
 export function safeHref(url: string): string | null {
@@ -173,6 +194,10 @@ export function compareCells(c: Column, a: CellValue, b: CellValue): number {
 export function sameValue(a: CellValue, b: CellValue): boolean {
   if (isEmpty(a) && isEmpty(b)) return true
   if (a === b) return true
+  // JSON strings (links) may differ only in escaping ("\/" from PHP)
+  if (typeof a === 'string' && typeof b === 'string' && a.startsWith('{') && b.startsWith('{')) {
+    try { return JSON.stringify(JSON.parse(a)) === JSON.stringify(JSON.parse(b)) } catch { /* compare as text */ }
+  }
   if (typeof a === 'number' || typeof b === 'number') {
     if (isEmpty(a) || isEmpty(b)) return false
     return Number(a) === Number(b)
@@ -194,6 +219,11 @@ export function toApiValue(c: Column, v: CellValue): unknown {
       return checkValue(v) ? 'true' : 'false'
     case 'usergroup':
       return Array.isArray(v) ? v : []
+    case 'text-link': {
+      if (isEmpty(v)) return ''
+      const p = linkParts(v)
+      return makeLink(p.url, p.title, p.providerId) ?? ''
+    }
     default:
       return v ?? ''
   }
@@ -207,6 +237,11 @@ export function normalizeLocal(c: Column, v: CellValue): CellValue {
     case 'number': case 'number-progress': case 'number-stars':
       return isEmpty(v) ? null : Number(v)
     case 'selection': return isEmpty(v) ? null : Number(v)
+    case 'text-link': {
+      if (isEmpty(v)) return v
+      const p = linkParts(v)
+      return makeLink(p.url, p.title, p.providerId)
+    }
     default: return v
   }
 }
@@ -248,6 +283,16 @@ export function validate(c: Column, v: CellValue): string | null {
     if (Number.isNaN(n)) return '需為數字'
     if (c.numberMin !== null && c.numberMin !== undefined && n < c.numberMin) return `不可小於 ${c.numberMin}`
     if (c.numberMax !== null && c.numberMax !== undefined && n > c.numberMax) return `不可大於 ${c.numberMax}`
+  }
+  if (k === 'text-link') {
+    const p = linkParts(v)
+    if (p.providerId === 'url') {
+      let ok = false
+      try { const u = new URL(p.url); ok = u.protocol === 'http:' || u.protocol === 'https:' } catch { /* not a URL */ }
+      if (!ok) return '需為 http:// 或 https:// 開頭的網址'
+    }
+    const allowed = linkProviders(c)
+    if (allowed && !allowed.includes(p.providerId)) return p.providerId === 'url' ? '此欄位不接受網址連結' : '此欄位不接受這種連結'
   }
   if (k === 'text-line' && typeof v === 'string') {
     if (c.textMaxLength && c.textMaxLength > 0 && v.length > c.textMaxLength) return `最多 ${c.textMaxLength} 字`

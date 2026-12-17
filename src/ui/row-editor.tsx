@@ -5,7 +5,7 @@ import { EMPTY_MEMORY, loadEntryMemory, saveEntryMemory, type EntryMemory } from
 import { describeError } from '../lib/sync'
 import type { Account, CellValue, Column, NodeMeta, ViewRow } from '../lib/types'
 import {
-  checkValue, defaultValue, display, formatServerTime, isEmpty, kindOf, normalizeLocal, sameValue, validate,
+  checkValue, defaultValue, display, formatServerTime, isEmpty, kindOf, linkParts, makeLink, normalizeLocal, safeHref, sameValue, validate,
 } from '../lib/values'
 import { Markdown } from './markdown'
 import { Modal } from './modal'
@@ -45,7 +45,7 @@ function Field({ c, value, readonly, error, onChange, remember }: {
       input = <textarea id={id} value={String(value ?? '')} onInput={(e) => onChange(e.currentTarget.value)} />
       break
     case 'text-link':
-      input = <input id={id} type="text" inputMode="url" value={String(value ?? '')} onInput={(e) => onChange(e.currentTarget.value)} />
+      input = <LinkField id={id} value={value} onChange={onChange} />
       break
     case 'number':
       input = (
@@ -284,7 +284,7 @@ export function RowEditor({ acc, node, columns, row, template = null, onDuplicat
       {isNew && mem.again && editable && <div class="hint" style={{ marginBottom: '10px' }}>勾選欄位名稱前的「記住」，該欄最後輸入的值會自動填入下一筆。</div>}
       {!editable && (readOnlyReasons(node, online, unreachable)[0] ? readOnlyReasons(node, online, unreachable) : ['你對這個表格沒有修改權限，只能檢視。'])
         .map((r) => <div class="notice" key={r}>{r}</div>)}
-      <form ref={formRef} onSubmit={(e) => { e.preventDefault(); save() }}>
+      <form ref={formRef} noValidate onSubmit={(e) => { e.preventDefault(); save() }}>
         {columns.map((c) => (
           <Field key={c.id} c={c} value={values[c.id]} readonly={readonlyOf(c)} error={errors[c.id] ?? null}
             onChange={(v) => { touched.current.add(c.id); setValues((x) => ({ ...x, [c.id]: v })) }}
@@ -301,5 +301,47 @@ export function RowEditor({ acc, node, columns, row, template = null, onDuplicat
         )}
       </form>
     </Modal>
+  )
+}
+
+/**
+ * A link cell: address and optional text, kept as the JSON Tables stores. Links made by the
+ * web interface's file or contact picker are shown as they are; they can only be removed here.
+ */
+function LinkField({ id, value, onChange }: { id: string; value: CellValue; onChange: (v: CellValue) => void }) {
+  const p = linkParts(value)
+  // what the user typed, even if it is not a valid URL yet; the title is empty while it equals the URL
+  const [url, setUrl] = useState(p.url)
+  const [title, setTitle] = useState(p.title === p.url ? '' : p.title)
+  const emitted = useRef<CellValue>(value)
+  // the value changed from outside (another "再做一筆" row, a reset): show it
+  useEffect(() => {
+    if (sameValue(value, emitted.current)) return
+    emitted.current = value
+    setUrl(p.url); setTitle(p.title === p.url ? '' : p.title)
+  }, [value])
+  if (!isEmpty(value) && p.providerId !== 'url') {
+    const href = safeHref(p.url)
+    return (
+      <div class="link-other">
+        {href ? <a href={href} target="_blank" rel="noopener noreferrer">{p.title}</a> : <span>{p.title}</span>}
+        <button type="button" class="btn" onClick={() => onChange(null)}>移除</button>
+        <p class="hint">這是在 Nextcloud 網頁版選取的{p.providerId === 'files' ? '檔案' : p.providerId === 'contacts' ? '聯絡人' : ''}連結，只能在網頁版變更。</p>
+      </div>
+    )
+  }
+  const set = (u: string, t: string) => {
+    setUrl(u); setTitle(t)
+    const v = makeLink(u, t)
+    emitted.current = v
+    onChange(v)
+  }
+  return (
+    <div class="link-field">
+      <input id={id} type="url" inputMode="url" placeholder="https://" value={url} autocapitalize="off" spellcheck={false}
+        onInput={(e) => set(e.currentTarget.value, title)} />
+      <input type="text" placeholder="顯示文字（選填）" aria-label="顯示文字" value={title}
+        onInput={(e) => set(url, e.currentTarget.value)} />
+    </div>
   )
 }

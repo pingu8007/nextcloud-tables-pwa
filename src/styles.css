@@ -503,3 +503,7 @@ code { background: var(--color-background-dark); padding: 1px 4px; border-radius
 .card-fields dd > span { overflow: hidden; text-overflow: ellipsis; }
 .card-fields dd .progress { width: 110px; flex: none; margin-right: 6px; }
 .card-fields .chip { line-height: 20px; font-size: 12.5px; }
+
+.link-field { display: flex; flex-direction: column; gap: 6px; }
+.link-other { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; min-height: 36px; }
+.link-other .hint { flex-basis: 100%; margin: 0; }
