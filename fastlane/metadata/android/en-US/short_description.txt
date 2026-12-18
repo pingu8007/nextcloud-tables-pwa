@@ -1,0 +1,1 @@
+Client for Nextcloud Tables: browse, search and edit rows, readable offline

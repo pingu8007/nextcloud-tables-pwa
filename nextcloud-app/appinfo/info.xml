@@ -20,7 +20,7 @@ model made by Anthropic, on behalf of the repository owner. Review before use.
 
 Note: Nextcloud deletes the browser's local databases when you log out; the
 cache is downloaded again after the next login.]]></description>
-	<version>0.1.0</version>
+	<version>0.9.0</version>
 	<licence>AGPL-3.0-or-later</licence>
 	<author homepage="https://github.com/pingu8007/nextcloud-tables-pwa">Claude (Anthropic), for pingu8007</author>
 	<namespace>TablesPwa</namespace>

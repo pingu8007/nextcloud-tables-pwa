@@ -1,0 +1,56 @@
+name: Android debug build
+
+# Builds debug APKs of the Android app (Capacitor, see android/) for both channels
+# ("standard" and "fdroid") and uploads them as a workflow artifact. Debug builds only:
+# releases are not built or signed here. With the repository secrets CI_DEBUG_KEYSTORE_B64
+# and CI_DEBUG_KEYSTORE_PASSWORD set, the APKs are signed with that fixed debug key, so a
+# newer CI build installs over an older one; without them Gradle's default debug key is used.
+
+on:
+  push:
+    branches: ['**']
+    paths-ignore: ['**.md', 'nextcloud-app/**']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - run: npm run build:android
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Debug signing key
+        env:
+          KEYSTORE_B64: ${{ secrets.CI_DEBUG_KEYSTORE_B64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.CI_DEBUG_KEYSTORE_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/ci-debug.p12"
+            echo "CI_DEBUG_KEYSTORE=$RUNNER_TEMP/ci-debug.p12" >> "$GITHUB_ENV"
+            echo "CI_DEBUG_KEYSTORE_PASSWORD=$KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
+          else
+            echo "No CI debug key in the secrets: using Gradle's default debug key"
+          fi
+      - name: Build
+        working-directory: android
+        run: ./gradlew --no-daemon assembleStandardDebug assembleFdroidDebug
+      - name: APK sizes
+        run: find android/app/build/outputs/apk -name '*.apk' -exec ls -l {} \;
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-debug
+          path: android/app/build/outputs/apk/**/*.apk
+          retention-days: 14

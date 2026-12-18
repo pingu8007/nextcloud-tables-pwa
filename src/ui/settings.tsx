@@ -157,7 +157,7 @@ export function Settings({ accounts, onClose, onRelogin, updateReady, onUpdate }
 /** Version and the commit this build was made from. */
 function BuildInfo() {
   const b = __BUILD_INFO__
-  const kind = import.meta.env.VITE_DEMO ? '示範版' : isNextcloudBuild ? 'Nextcloud app' : 'PWA'
+  const kind = import.meta.env.VITE_DEMO ? '示範版' : isNextcloudBuild ? 'Nextcloud app' : import.meta.env.MODE === 'android' ? 'Android' : 'PWA'
   return (
     <dl class="build-info">
       <dt>版本</dt><dd>{b.version}（{kind}）</dd>

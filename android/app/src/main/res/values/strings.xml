@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Tables for Nextcloud</string>
+    <string name="title_activity_main">Tables for Nextcloud</string>
+    <string name="package_name">moe.pingu.tables</string>
+    <string name="custom_url_scheme">moe.pingu.tables</string>
+</resources>

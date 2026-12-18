@@ -1,0 +1,15 @@
+An unofficial client for the Tables app of Nextcloud.
+
+<ul>
+<li>Several servers and accounts</li>
+<li>Browse tables and views; add, edit and delete rows in tables (needs a connection)</li>
+<li>Tables and views you have opened stay readable offline; pinned ones are refreshed with every sync</li>
+<li>Search, filter and sort on the device</li>
+<li>Create and change tables, columns and views; manage shares</li>
+<li>Optional card layout, columns hidden on the device and statistics</li>
+<li>CSV export, offline too</li>
+</ul>
+
+Requires a Nextcloud server with the Tables app.
+
+This app is developed with AI assistance (Claude, by Anthropic). The source repository describes how.

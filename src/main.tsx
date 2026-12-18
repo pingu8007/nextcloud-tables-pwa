@@ -39,7 +39,8 @@ if (nc) {
 }
 
 async function registerSW() {
-  if (!('serviceWorker' in navigator) || !import.meta.env.PROD || import.meta.env.VITE_DEMO) return
+  // the Android app ships its assets in the APK: no service worker
+  if (!('serviceWorker' in navigator) || !import.meta.env.PROD || import.meta.env.VITE_DEMO || import.meta.env.MODE === 'android') return
   const hadController = !!navigator.serviceWorker.controller
   const reg = nc
     ? await navigator.serviceWorker.register(nc.sw, { scope: nc.shell })

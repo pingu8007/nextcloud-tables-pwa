@@ -131,6 +131,42 @@ with sample data, buttons to simulate going offline and a concurrent edit,
 and no service worker. It is for trying the UI where no server is reachable.
 The normal build contains none of this code.
 
+## Plans
+
+- Until 1.0.0 the work is fixing and finishing the existing features, not
+  adding new ones.
+- An Android app, packaged with Capacitor from the same web code (see
+  below). Its release builds will be published on F-Droid only.
+- No iOS app.
+
+## Android app (in progress)
+
+`android/` is a Capacitor project wrapping the client built in "android" mode
+(`npm run build:android`: no service worker; the assets ship in the APK).
+Requests go through Capacitor's native HTTP (`CapacitorHttp`), so the
+cross-origin limits of the browser do not apply. It is built in GitHub
+Actions only (`android-debug.yml`, debug APKs) and has not been run on a
+device yet.
+
+- Version: `versionCode` and `versionName` are literal values in
+  `android/app/build.gradle` (F-Droid reads them with a regex);
+  `versionCode = major * 10000 + minor * 100 + patch`, `versionName` equals
+  `version` in `package.json` (0.9.0 → 900).
+- Channels (product flavors): `standard`, and `fdroid` with the application
+  id suffix `.fdroid`, because F-Droid signs its builds with its own key.
+  Debug builds add `.debug`.
+- Debug signing in CI: a fixed key from the repository secrets
+  `CI_DEBUG_KEYSTORE_B64` (base64 of a PKCS#12 keystore, alias `ci-debug`)
+  and `CI_DEBUG_KEYSTORE_PASSWORD`, so CI builds install over each other.
+  It is never used for releases; without it Gradle's default debug key is
+  used.
+- Dependencies: Capacitor and AndroidX only (MIT, Apache-2.0); the Google
+  services plugin is removed. Store texts are in `fastlane/metadata/android/`.
+- The Capacitor CLI needs Node.js 24.
+- Open: the application id (`moe.pingu.tables` is provisional) and the name,
+  how F-Droid builds the npm part, background sync (WorkManager), sign-in in
+  the app, and a Content Security Policy once checked on a device.
+
 ## Nextcloud app (`tables_pwa`)
 
 The same client can be installed into Nextcloud as an app, with the app id
@@ -405,8 +441,9 @@ cross-origin; otherwise a favorite still shows its star.
 
 **CSV export** is made in the query worker from the device's copy, so it works
 offline (as of the last sync): the rows shown now (after filter, sort and
-search) or all cached rows of the table or view, with the shown columns in
-their order. Numbers are written without prefix or suffix, choices by label,
+search) or all cached rows of the table or view, with the columns of the
+table or view in their order; columns hidden on this device are exported
+too. Numbers are written without prefix or suffix, choices by label,
 check as true/false, rich text as Markdown, links as their address. UTF-8
 with a byte order mark and CRLF line ends; text that starts with `=`, `+`,
 `-` or `@` gets a leading `'` so spreadsheets do not run it as a formula.

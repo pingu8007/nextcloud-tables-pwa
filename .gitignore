@@ -4,3 +4,4 @@ dist
 dist-demo
 nextcloud-app/static
 build/
+dist-android/

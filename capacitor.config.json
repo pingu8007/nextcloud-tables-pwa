@@ -1,0 +1,13 @@
+{
+  "appId": "moe.pingu.tables",
+  "appName": "Tables for Nextcloud",
+  "webDir": "dist-android",
+  "plugins": {
+    "CapacitorHttp": {
+      "enabled": true
+    }
+  },
+  "android": {
+    "allowMixedContent": false
+  }
+}

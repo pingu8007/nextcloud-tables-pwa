@@ -32,3 +32,9 @@ Working notes:
   `nextcloud/server` and `nextcloud/tables` sources.
 - `npm test` and `npm run build` must pass before pushing to `main`; the
   Pages workflow runs both.
+- Until 1.0.0, fix and finish existing features; new features only when the
+  owner asks.
+- Android (`android/`, Capacitor): release builds go to F-Droid only; the
+  F-Droid flavor's application id always ends in `.fdroid`. Keep
+  `versionCode`/`versionName` literal in `android/app/build.gradle` and in step
+  with `package.json`. Never commit keystores.

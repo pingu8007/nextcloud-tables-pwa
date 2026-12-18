@@ -45,6 +45,15 @@ function buildInfo(mode: string) {
     const info = readFileSync('nextcloud-app/appinfo/info.xml', 'utf8').match(/<version>([^<]+)<\/version>/)?.[1]
     if (info !== pkg.version) throw new Error(`version mismatch: package.json ${pkg.version}, info.xml ${info}`)
   }
+  if (mode === 'android') {
+    const gradle = readFileSync('android/app/build.gradle', 'utf8')
+    const name = gradle.match(/versionName "([^"]+)"/)?.[1]
+    const code = Number(gradle.match(/versionCode (\d+)/)?.[1])
+    const [ma, mi, pa] = String(pkg.version).split('.').map(Number)
+    if (name !== pkg.version || code !== ma * 10000 + mi * 100 + pa) {
+      throw new Error(`version mismatch: package.json ${pkg.version}, build.gradle ${name} (${code})`)
+    }
+  }
   const git = (...args: string[]) => {
     try { return execFileSync('git', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim() } catch { return '' }
   }
@@ -100,6 +109,9 @@ function serviceWorker(nextcloud: boolean): Plugin {
 export default defineConfig(({ mode }) => ({
   base: './',
   // mode "nextcloud": client for the tables_pwa Nextcloud app (see nextcloud-app/)
+  // mode "android": web assets of the Android app (Capacitor, see android/); no service
+  // worker (the assets ship in the APK) and, until checked on a device, no CSP meta tag:
+  // Capacitor may inject its bridge as an inline script
   esbuild: { jsx: 'automatic', jsxImportSource: 'preact' },
   define: { __BUILD_INFO__: JSON.stringify(buildInfo(mode)) },
   build: {
@@ -108,6 +120,7 @@ export default defineConfig(({ mode }) => ({
     // Nextcloud adds a nonce to <script> tags only; preload links would need one too
     modulePreload: mode === 'nextcloud' ? false : { polyfill: false },
     ...(mode === 'nextcloud' ? { outDir: 'nextcloud-app/static', emptyOutDir: true } : {}),
+    ...(mode === 'android' ? { outDir: 'dist-android', emptyOutDir: true } : {}),
     assetsInlineLimit: 0,
   },
   worker: {
@@ -118,7 +131,7 @@ export default defineConfig(({ mode }) => ({
   },
   plugins: [
     // Nextcloud sends its own CSP header (with nonces); no meta policy there
-    ...(mode === 'nextcloud' ? [] : [csp(mode === 'demo')]),
-    ...(mode === 'demo' ? [] : [serviceWorker(mode === 'nextcloud')]),
+    ...(mode === 'nextcloud' || mode === 'android' ? [] : [csp(mode === 'demo')]),
+    ...(mode === 'demo' || mode === 'android' ? [] : [serviceWorker(mode === 'nextcloud')]),
   ],
 }))

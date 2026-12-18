@@ -1,0 +1,80 @@
+apply plugin: 'com.android.application'
+
+def androidxAppCompatVersion = rootProject.ext.androidxAppCompatVersion
+def androidxCoordinatorLayoutVersion = rootProject.ext.androidxCoordinatorLayoutVersion
+def coreSplashScreenVersion = rootProject.ext.coreSplashScreenVersion
+def junitVersion = rootProject.ext.junitVersion
+def androidxJunitVersion = rootProject.ext.androidxJunitVersion
+def androidxEspressoCoreVersion = rootProject.ext.androidxEspressoCoreVersion
+
+android {
+    namespace = "moe.pingu.tables"
+    compileSdk = rootProject.ext.compileSdkVersion
+    defaultConfig {
+        applicationId "moe.pingu.tables"
+        minSdkVersion rootProject.ext.minSdkVersion
+        // Literal values: F-Droid reads them with a regex and does not run Gradle code.
+        // versionCode = major * 10000 + minor * 100 + patch (0.9.0 -> 900); keep
+        // versionName equal to "version" in package.json.
+        versionCode 900
+        versionName "0.9.0"
+        testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+        aaptOptions {
+             // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
+             // Default: https://android.googlesource.com/platform/frameworks/base/+/282e181b58cf72b6ca770dc7ca5f91f135444502/tools/aapt/AaptAssets.cpp#61
+            ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
+        }
+    }
+    // channel: "standard" for builds signed by this project; "fdroid" for F-Droid, which
+    // signs with its own key, so its package name differs and the two never replace each other
+    flavorDimensions = ["channel"]
+    productFlavors {
+        standard {
+            dimension "channel"
+        }
+        fdroid {
+            dimension "channel"
+            applicationIdSuffix ".fdroid"
+        }
+    }
+    signingConfigs {
+        // Debug builds in GitHub Actions: a fixed key from repository secrets, so one CI build
+        // can be installed over another. Never used for releases. Local builds keep the
+        // default debug key.
+        ciDebug {
+            def path = System.getenv("CI_DEBUG_KEYSTORE")
+            if (path) {
+                storeFile file(path)
+                storePassword System.getenv("CI_DEBUG_KEYSTORE_PASSWORD")
+                keyAlias "ci-debug"
+                keyPassword System.getenv("CI_DEBUG_KEYSTORE_PASSWORD")
+            }
+        }
+    }
+    buildTypes {
+        debug {
+            if (System.getenv("CI_DEBUG_KEYSTORE")) signingConfig signingConfigs.ciDebug
+            applicationIdSuffix ".debug"
+            versionNameSuffix "-debug"
+        }
+        release {
+            minifyEnabled true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+        }
+    }
+}
+
+dependencies {
+    implementation fileTree(include: ['*.jar'], dir: 'libs')
+    implementation "androidx.appcompat:appcompat:$androidxAppCompatVersion"
+    implementation "androidx.coordinatorlayout:coordinatorlayout:$androidxCoordinatorLayoutVersion"
+    implementation "androidx.core:core-splashscreen:$coreSplashScreenVersion"
+    implementation project(':capacitor-android')
+    testImplementation "junit:junit:$junitVersion"
+    androidTestImplementation "androidx.test.ext:junit:$androidxJunitVersion"
+    androidTestImplementation "androidx.test.espresso:espresso-core:$androidxEspressoCoreVersion"
+}
+
+apply from: 'capacitor.build.gradle'
+
+// No Google services plugin: the app has no proprietary dependencies (F-Droid inclusion policy).
