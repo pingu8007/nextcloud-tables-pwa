@@ -133,6 +133,18 @@ The normal build contains none of this code.
 
 ## Plans
 
+The three builds share one code base but have different roles:
+
+- **Android app** (in progress): the device carried around. All features,
+  plus experimental ones.
+- **Nextcloud app** (`tables_pwa`): the first line, on the platform itself.
+  The same full feature set, without personalization.
+- **PWA** (GitHub Pages): a fallback for an unfamiliar environment. It is
+  kept working, but its features are not expected to grow much beyond the
+  current ones.
+
+Further:
+
 - Until 1.0.0 the work is fixing and finishing the existing features, not
   adding new ones.
 - An Android app, packaged with Capacitor from the same web code (see

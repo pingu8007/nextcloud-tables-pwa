@@ -34,6 +34,9 @@ Working notes:
   Pages workflow runs both.
 - Until 1.0.0, fix and finish existing features; new features only when the
   owner asks.
+- Roles of the builds (see README "Plans"): Android app = full features plus
+  experimental ones; Nextcloud app = full features, no personalization; PWA =
+  fallback for unfamiliar environments, not expected to grow much.
 - Android (`android/`, Capacitor): release builds go to F-Droid only; the
   F-Droid flavor's application id always ends in `.fdroid`. Keep
   `versionCode`/`versionName` literal in `android/app/build.gradle` and in step
