@@ -32,11 +32,13 @@ Working notes:
   `nextcloud/server` and `nextcloud/tables` sources.
 - `npm test` and `npm run build` must pass before pushing to `main`; the
   Pages workflow runs both.
-- Until 1.0.0, fix and finish existing features; new features only when the
-  owner asks.
-- Roles of the builds (see README "Plans"): Android app = full features plus
-  experimental ones; Nextcloud app = full features, no personalization; PWA =
-  fallback for unfamiliar environments, not expected to grow much.
+- Until 1.0.0, verify, fix and finish existing features; new features only
+  when the owner asks. Experimental features start after 1.0.0.
+- Roles of the builds (see README "Plans"): Android app = full features, and
+  after 1.0.0 experimental features and personalization (userscript-like
+  add-ons over existing features, Android only); Nextcloud app = full
+  features without those add-ons; PWA = for users who cannot install the
+  Nextcloud app on their server, not expected to grow much.
 - Android (`android/`, Capacitor): release builds go to F-Droid only; the
   F-Droid flavor's application id always ends in `.fdroid`. Keep
   `versionCode`/`versionName` literal in `android/app/build.gradle` and in step

@@ -135,18 +135,21 @@ The normal build contains none of this code.
 
 The three builds share one code base but have different roles:
 
-- **Android app** (in progress): the device carried around. All features,
-  plus experimental ones.
+- **Android app** (in progress): the device carried around. All features;
+  after 1.0.0 also experimental features and personalization, meaning
+  add-ons layered over the existing features (in the spirit of userscripts)
+  that may go well beyond what Tables itself does. These are planned for the
+  Android app only; how they will work is not decided.
 - **Nextcloud app** (`tables_pwa`): the first line, on the platform itself.
-  The same full feature set, without personalization.
-- **PWA** (GitHub Pages): a fallback for an unfamiliar environment. It is
-  kept working, but its features are not expected to grow much beyond the
-  current ones.
+  The same full feature set, without the personalization add-ons.
+- **PWA** (GitHub Pages): for users who are not Nextcloud administrators and
+  cannot install the Nextcloud app on their server. It is kept working, but
+  its features are not expected to grow much beyond the current ones.
 
 Further:
 
-- Until 1.0.0 the work is fixing and finishing the existing features, not
-  adding new ones.
+- Until 1.0.0 the work is verifying, fixing and finishing the existing
+  features, not adding new ones. Experimental features start after 1.0.0.
 - An Android app, packaged with Capacitor from the same web code (see
   below). Its release builds will be published on F-Droid only.
 - No iOS app.
