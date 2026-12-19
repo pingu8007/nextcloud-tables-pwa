@@ -1,6 +1,7 @@
 import { useState } from 'preact/hooks'
-import { HttpError, NetworkError } from '../lib/api'
+import { HttpError, NetworkError, normalizeServer } from '../lib/api'
 import { beginOAuth, loginWithAppPassword } from '../lib/auth'
+import { localNetworkHint } from './local-network-notice'
 import { Modal } from './modal'
 
 export const redirectUri = () => location.origin + location.pathname
@@ -43,7 +44,8 @@ export function AccountDialog({ onClose, initial }: {
         location.assign(await beginOAuth(server, clientId, clientSecret, oauthLogin))
       }
     } catch (err) {
-      setError(explain(err))
+      const hint = err instanceof NetworkError ? await localNetworkHint(normalizeServer(server)).catch(() => '') : ''
+      setError(hint ? `無法連線。${hint}` : explain(err))
     } finally {
       setBusy(false)
     }

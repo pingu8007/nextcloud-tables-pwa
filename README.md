@@ -291,6 +291,31 @@ This section applies to the standalone PWA (another origin than Nextcloud).
 | Favorites, table descriptions, column order (Tables API v2 / OCS) | ❌ | ✅ (optional) |
 | Searching users and groups to share with (OCS autocomplete) | ❌ | ✅ (optional; otherwise type the id) |
 
+### Servers on the local network
+
+A server at home (a private address such as `192.168.x.x`, a `.local` name,
+or a name that resolves to a private address) is subject to the platform's
+local network permission:
+
+- **Browsers** (Chrome 142 and later, other Chromium browsers): the PWA is
+  served from a public address, so the browser asks for "local network
+  access" (`local-network`; `loopback-network` for the device itself). The
+  prompt should follow a user action, and a service worker cannot trigger it.
+  For a server whose address is known to be private from its name, the client
+  therefore does not sync on its own while the permission has not been asked
+  for: a notice offers 允許存取, which sends a request from the click. If the
+  permission was refused, the notice explains where to allow it in the site
+  settings. Requests to an `http://` server on a private address carry
+  `targetAddressSpace`, as Chrome requires from an `https://` page. A server
+  with a public-looking name that resolves to a private address is only
+  recognized after a failed request; the same notice then appears. An
+  enterprise policy can block or allow local network access without asking.
+- **Android app** (target SDK 37): the `ACCESS_LOCAL_NETWORK` runtime
+  permission on Android 17 and later (part of "nearby devices"), declared in
+  the manifest and requested through the same notice by the `LocalNetwork`
+  plugin in `android/`. Older Android versions do not ask.
+- The **Nextcloud app** build talks to its own server and is not affected.
+
 These behaviours were checked against the `nextcloud/server` and
 `nextcloud/tables` sources:
 

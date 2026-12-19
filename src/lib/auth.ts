@@ -1,5 +1,6 @@
 // Account login (OAuth2 authorization code / app password) and token refresh.
 // Usable from window and service worker (no DOM access).
+import { addressSpaceInit } from './local-network'
 import { HttpError, NetworkError, normalizeServer, ownUserIdFromTables, rawRequest, TablesClient, type ApiTable, type SecretProvider } from './api'
 import { getAccount, getMeta, patchAccount, putAccount, setMeta } from './db'
 import type { Account } from './types'
@@ -89,7 +90,8 @@ async function tokenRequest(server: string, params: Record<string, string>): Pro
       body: new URLSearchParams(params),
       credentials: 'omit',
       cache: 'no-store',
-    })
+      ...addressSpaceInit(server),
+    } as RequestInit)
   } catch (e) {
     throw new NetworkError(`token endpoint unreachable (${(e as Error).message}); CORS for the OAuth token endpoint is probably not configured`)
   }

@@ -507,3 +507,7 @@ code { background: var(--color-background-dark); padding: 1px 4px; border-radius
 .link-field { display: flex; flex-direction: column; gap: 6px; }
 .link-other { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; min-height: 36px; }
 .link-other .hint { flex-basis: 100%; margin: 0; }
+
+.lna-notice { margin: 10px 12px 0; }
+.lna-notice p { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.lna-notice p + p { margin-top: 8px; }

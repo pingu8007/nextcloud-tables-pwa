@@ -1,6 +1,7 @@
 // Sync engine: refresh the navigation and download rows of selected tables/views.
 // Edits are not queued: they go to the server directly (edit.ts) and need a connection.
 // Runs in windows and in the service worker; one sync per account at a time (Web Locks).
+import { localNetworkState, serverAddressSpace } from './local-network'
 import { HttpError, NetworkError, isAuthError, ownUserIdFromTables, rawRequest, tableToNode, toStoredRow, viewToNode, type ApiRow, type ApiTable, type ApiView } from './api'
 import { clientFor, markAuthError } from './auth'
 import { emit } from './bus'
@@ -52,6 +53,11 @@ export async function syncAccount(accId: string, opts: SyncOptions): Promise<voi
     emit({ type: 'sync', acc: acc.id, running: true })
     try {
       if (acc.authType === 'session') await assertSessionUser(acc)
+      // A server known to be on the local network while access has not been asked for yet:
+      // a request without a user action may be refused without a prompt (and a service
+      // worker cannot prompt at all), so leave it to the notice's button.
+      const space = serverAddressSpace(acc.server)
+      if (space && await localNetworkState(space) === 'prompt') throw new NetworkError('local network access not granted yet')
       if (opts.nav) await refreshNav(acc)
       const keys = opts.pull === 'offline'
         ? (await getNodes(acc.id)).filter((n) => n.offline).map((n) => n.key)

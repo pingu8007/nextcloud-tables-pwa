@@ -14,6 +14,7 @@ import { useAccounts, useNodes, useOnline, useRoute, useSyncState } from './stor
 import { TableScreen } from './table-screen'
 import type { HeaderAction, HeaderActions } from './header-actions'
 import { InfoDialog } from './info-dialog'
+import { LocalNetworkNotice } from './local-network-notice'
 import { textScale } from './text-scale'
 import { ShareDialog } from './share-dialog'
 import { getSessionState, isNextcloudBuild, loginUrl, ncConfig, onSessionState } from '../nextcloud'
@@ -265,6 +266,7 @@ export function App() {
             open={navOpen} onClose={() => setNavOpen(false)} />
         )}
         <main id="app-content">
+          {accounts && <LocalNetworkNotice accounts={accounts} sync={sync} />}
           {accounts && (ncLocked || (accounts.length === 0 && isNextcloudBuild))
             ? <NcWelcome state={ncLocked ? 'logged-out' : sessionState} /> : accounts && accounts.length === 0 ? (
             <div class="empty">

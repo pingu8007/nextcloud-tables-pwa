@@ -7,6 +7,7 @@
 //   passwords and OAuth access tokens are app tokens, so Basic `user:token` works for both.
 // - OCS endpoints (Tables API v2) and the OAuth token endpoint have no CORS headers on a
 //   stock server. They are only used when a reverse proxy adds them (see README).
+import { addressSpaceInit } from './local-network'
 import type { Account, Column, NodeMeta, Permissions, StoredRow } from './types'
 import { nodeKey, rowKey } from './db'
 
@@ -89,7 +90,9 @@ export async function rawRequest(
       cache: 'no-store',
       redirect: 'error',
       signal: ctrl.signal,
-    })
+      // Chrome's Local Network Access: an http:// server on a private address needs this
+      ...addressSpaceInit(server),
+    } as RequestInit)
   } catch (e) {
     throw new NetworkError((e as Error).message || 'network error')
   } finally {
